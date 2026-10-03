@@ -20,6 +20,7 @@ export const LOG_PROMPT = `From today's meetings, radio notes, and messages abou
 - routing changed to fastest | shortest | avoid the cut
 - grader sent to <road>
 - closed <road> / reopened <road>
+- protesters blocking <road> / protest cleared on <road>
 - T-04 service at 9:00 AM for 45 min, or T-04 service postponed to 10:30 AM
 - note: <what someone observed or decided, in their words>
 Roads: north pit access, west face access, ready line spur, narrow cut, crusher approach, south ring road, east ring road, waste haul road.
@@ -123,6 +124,16 @@ export function parseShiftLog(text: string, base: SimConfig = defaultConfig): Sh
       lines.push({ line, became: `Decision: grade ${segmentById[road].label}`, ok: true });
       continue;
     }
+    if (/protest|sit-?in|demonstrat|blockade|blocking/.test(low) && road) {
+      if (/clear|ended|end\b|left|dispers|over\b|lifted|moved off/.test(low)) {
+        change(at, (c) => { c.roads[road].open = true; c.protests = (c.protests ?? []).filter((id) => id !== road); });
+        lines.push({ line, became: `Protest cleared: ${segmentById[road].label} reopened`, ok: true });
+      } else {
+        change(at, (c) => { c.roads[road].open = false; c.protests = [...(c.protests ?? []).filter((id) => id !== road), road]; });
+        lines.push({ line, became: `Protest sit-in blocks ${segmentById[road].label}`, ok: true });
+      }
+      continue;
+    }
     if (/\b(re-?opened|reopen)\b/.test(low) && road) { change(at, (c) => { c.roads[road].open = true; }); lines.push({ line, became: `Decision: reopen ${segmentById[road].label}`, ok: true }); continue; }
     if (/\b(closed|close|shut)\b/.test(low) && road) { change(at, (c) => { c.roads[road].open = false; }); lines.push({ line, became: `Decision: close ${segmentById[road].label}`, ok: true }); continue; }
     if ((m = rest.match(/\b(T-?\d{1,2})\b/i)) && /service/.test(low)) {
@@ -172,3 +183,11 @@ export function reconstructShift(log: ShiftLog, name: string, savedAt = new Date
   while (next < ordered.length) apply(ordered[next++]);
   return { run: encodeRun(rec, name, `reconstructed-${Date.parse(savedAt).toString(36)}`, savedAt), skipped };
 }
+
+export const EXAMPLE_PROTEST_LOG = `Shift log, Ridgeway Quarry, protest morning
+7:00 AM shift start
+7:40 AM protesters blocking north pit access
+7:45 AM note: About 30 people sitting across the north access road; security on site, crews told to keep clear
+8:10 AM routing changed to fastest
+9:15 AM protest cleared on north pit access
+9:20 AM note: North access reopened after the group left; trucks back on both faces`;

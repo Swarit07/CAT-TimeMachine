@@ -559,3 +559,55 @@ export const Terrain = memo(function Terrain({ config, motionRef, anchors, lamps
     <Plant motionRef={motionRef} lampsRef={lampsRef} />
   </group>;
 });
+
+/** A protest sit-in: people gather on the shoulder, then sit across the road once the trucks on it have cleared. */
+const Crowd = memo(function Crowd({ id, length, motionRef, anchors }: { id: SegmentId; length: number; motionRef: RefObject<Motion>; anchors: Anchors }) {
+  const seg = segmentById[id];
+  const place = useMemo(() => {
+    const table = segmentTable(id, length);
+    const i = Math.floor(table.points.length / 2);
+    const { nx, nz, tx, tz } = normalAt(table.points, i);
+    const p = table.points[i];
+    return { x: p.x, z: p.z, y: roadY(id, length, p.d) + ROAD_Y, nx, nz, heading: Math.atan2(tx, tz) };
+  }, [id, length]);
+  const people = useMemo(() => {
+    const b = new PartBuilder();
+    let n = 0;
+    const rand = () => seeded(id.length * 97 + length, n++);
+    const shirts = ['#c8452f', '#2f5d8a', '#e2c044', '#3f7d4e', '#7a4b8c', '#d9d4c7', '#e07b2c', '#30343a'];
+    const across = Math.max(5, seg.width - 2);
+    const rows = 3, perRow = Math.round(across / 1.15);
+    for (let r = 0; r < rows; r++) for (let k = 0; k < perRow; k++) {
+      const x = -across / 2 + (k + 0.5) * (across / perRow) + (rand() - 0.5) * 0.3;
+      const z = (r - 1) * 1.6 + (rand() - 0.5) * 0.4;
+      const shirt = shirts[Math.floor(rand() * shirts.length)];
+      b.box([0.5, 0.25, 0.9], [x, 0.14, z + 0.35], '#2c3440')
+        .cylinder(0.22, 0.26, 0.7, 7, [x, 0.6, z], shirt)
+        .cylinder(0.14, 0.14, 0.26, 8, [x, 1.1, z], '#c9a07a');
+    }
+    // Hand-made signs and a banner across the front row, facing the traffic; no lettering.
+    for (const x of [-across / 2 + 1, -0.6, across / 2 - 1.2]) b.box([0.06, 1.6, 0.06], [x, 1.1, -2.2], '#7a5b3a').box([1.1, 0.75, 0.05], [x, 2.0, -2.2], x < 0 ? '#f1ece0' : '#e8c64a');
+    b.box([across * 0.8, 0.9, 0.05], [0, 0.95, -2.6], '#b8322a');
+    return b.build();
+  }, [id, length, seg.width]);
+  useEffect(() => () => people.dispose(), [people]);
+  useEffect(() => () => { anchors.delete(`protest-${id}`); }, [anchors, id]);
+  const group = useRef<THREE.Group>(null);
+  const offset = useRef(seg.width / 2 + 6);
+  useFrame((_, delta) => {
+    const motion = motionRef.current, g = group.current;
+    if (!motion || !g) return;
+    const busy = motion.to.trucks.some((t) => (t.phase === 'hauling' || t.phase === 'returning') && t.route?.[t.leg]?.seg === id);
+    const goal = busy ? seg.width / 2 + 6 : 0;
+    offset.current += (goal - offset.current) * (1 - Math.exp(-delta * 1.5));
+    g.position.set(place.x + place.nx * offset.current, place.y, place.z + place.nz * offset.current);
+    anchors.set(`protest-${id}`, (anchors.get(`protest-${id}`) ?? new THREE.Vector3()).set(g.position.x, place.y + 9, g.position.z));
+  });
+  return <group ref={group} rotation={[0, place.heading, 0]}>
+    <mesh geometry={people} castShadow><meshStandardMaterial vertexColors roughness={0.8} /></mesh>
+  </group>;
+});
+
+export const Protests = memo(function Protests({ config, motionRef, anchors }: { config: SimConfig; motionRef: RefObject<Motion>; anchors: Anchors }) {
+  return <group>{(config.protests ?? []).map((id) => <Crowd key={id} id={id} length={config.roads[id].length} motionRef={motionRef} anchors={anchors} />)}</group>;
+});

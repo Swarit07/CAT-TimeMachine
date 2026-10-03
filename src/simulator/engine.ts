@@ -93,7 +93,9 @@ export function applyConfig(state: SimState, input: SimConfig): SimState {
   const closed = changes.filter((c) => c.key.endsWith('.open') && c.to === 'closed').map((c) => c.label);
   const opened = changes.filter((c) => c.key.endsWith('.open') && c.to === 'open').map((c) => c.label);
   const service = changes.filter((c) => c.key.endsWith('.service'));
+  const protest = changes.find((c) => c.key === 'protests');
   const title = changes.length === 1 && changes[0].key === 'name' ? 'Scenario renamed'
+    : protest && closed.length ? `Protest sit-in blocks ${closed.join(', ')}` : protest && opened.length ? `Protest cleared: ${opened.join(', ')} reopened`
     : closed.length ? `Road closed: ${closed.join(', ')}` : opened.length ? `Road reopened: ${opened.join(', ')}`
       : service.length === changes.length ? `Service rescheduled: ${service.map((c) => c.label.replace(' service', '')).join(', ')}` : 'Operating decision changed';
   return append({ ...state, config, stalledSince: -1 }, { kind: 'intervention', title, detail: listChanges(changes.map((c) => `${c.label}: ${c.from} → ${c.to}`)) });

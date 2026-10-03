@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Activity, AlertTriangle, BookOpen, CircleHelp, ClipboardList, GitBranch, History, PanelRightOpen, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Activity, AlertTriangle, BookOpen, Bot, CircleHelp, ClipboardList, GitBranch, History, PanelRightOpen, RotateCcw, SlidersHorizontal, Trash2, Wrench, X } from 'lucide-react';
 import { World } from '../scene/World';
 import type { SceneStats, ViewName } from '../scene/World';
 import { decisionsLine, exampleHistory, handoffText, recall } from './episodes';
-import { logTitle, parseShiftLog, reconstructShift } from './shiftlog';
-import { duration, requiresRestart, simClock } from './model';
+import { EXAMPLE_LOG, EXAMPLE_PROTEST_LOG, logTitle, parseShiftLog, reconstructShift } from './shiftlog';
+import { interpret, STARTERS } from './assistant';
+import type { FocusTarget, Step } from './assistant';
+import { duration, requiresRestart, simClock, validateConfig } from './model';
 import type { SimConfig } from './model';
 import type { LegacyRun, StoredRun } from './storage';
 import { useSimulator } from './useSimulator';
+import { AssistantPanel, SiteCard } from './ui/AssistantPanel';
+import type { ChatMessage } from './ui/AssistantPanel';
 import { AssumptionsBody } from './ui/Assumptions';
 import { ConditionsPanel } from './ui/ConditionsPanel';
 import { MachinesPanel } from './ui/MachinesPanel';
@@ -56,6 +60,9 @@ export default function SimulationApp() {
   }), []);
   const [welcome, setWelcome] = useState(() => !loadPrefs().welcomed);
   const [tab, setTab] = useState<Tab>('conditions');
+  // The assistant is the first thing on the right; the manual panels are one tab away.
+  const [side, setSide] = useState<'assistant' | 'manual'>('assistant');
+  const [siteFocus, setSiteFocus] = useState<FocusTarget | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [tab]);
   const [drawer, setDrawer] = useState(false);
@@ -64,7 +71,7 @@ export default function SimulationApp() {
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
-  const [view, setView] = useState<{ name: ViewName; nonce: number }>({ name: 'overview', nonce: 0 });
+  const [view, setView] = useState<{ name: ViewName; nonce: number; focus?: FocusTarget | null }>({ name: 'overview', nonce: 0 });
   const [showStats, setShowStats] = useState(false);
   const [stats, setStats] = useState<SceneStats>({ fps: 0, frameMs: 0, calls: 0, triangles: 0, geometries: 0, textures: 0 });
   const showStatsRef = useRef(showStats);
@@ -87,10 +94,10 @@ export default function SimulationApp() {
   useEffect(() => { setDraftState(live.config); applied.current = live.config; }, [sim.runKey]);
   const setDraft = useCallback((update: (old: SimConfig) => SimConfig) => setDraftState(update), []);
 
-  const openTab = useCallback((next: Tab) => { setTab(next); setDrawer(true); }, []);
+  const openTab = useCallback((next: Tab) => { setTab(next); setSide('manual'); setDrawer(true); }, []);
   const select = useCallback((id: string | null) => { setSelected(id); if (!id) setFollow(false); }, []);
   const endFollow = useCallback(() => setFollow(false), []);
-  const requestView = useCallback((name: ViewName) => { setFollow(false); setView((v) => ({ name, nonce: v.nonce + 1 })); }, []);
+  const requestView = useCallback((name: ViewName) => { setFollow(false); setSiteFocus(null); setView((v) => ({ name, nonce: v.nonce + 1 })); }, []);
   const onStats = useCallback((value: SceneStats) => { if (showStatsRef.current) setStats(value); }, []);
   const onLowFps = useCallback(() => notify('Rendering is below 40 fps on this device.', 'warning', { label: 'Use performance mode', onSelect: () => updatePrefs({ economy: true }) }), [notify, updatePrefs]);
   useEffect(() => { if (selected && !frame.trucks.some((t) => t.id === selected)) { setSelected(null); setFollow(false); } }, [frame.trucks, selected]);
@@ -176,10 +183,11 @@ export default function SimulationApp() {
     sim.addMemories(exampleHistory(), 'Added an example site history: the morning storm run three ways, each with a note. Example memories are simulated, like every run here.');
   }, [sim]);
 
-  const reconstruct = useCallback((text: string) => {
+  const reconstruct = useCallback((text: string, quiet = false) => {
     const { run, skipped } = reconstructShift(parseShiftLog(text), logTitle(text));
     sim.addMemories([run], `Reconstructed “${run.name}” from the pasted log: ${Math.round(run.summary.processed / run.summary.target * 100)}% of target in the model.${skipped.length ? ` Left out: ${skipped.join(' ')}` : ''}`);
-    setTimeout(() => notify('The reconstructed shift is in memory. Replay it, compare with it, or branch from it.', 'info', { label: 'Replay it', onSelect: () => sim.openMemory(run.id) }), 400);
+    if (!quiet) setTimeout(() => notify('The reconstructed shift is in memory. Replay it, compare with it, or branch from it.', 'info', { label: 'Replay it', onSelect: () => sim.openMemory(run.id) }), 400);
+    return { run, skipped };
   }, [sim, notify]);
 
   const showHandoff = useCallback(() => {
@@ -203,6 +211,107 @@ export default function SimulationApp() {
     });
   }, [live, sim, notify, close]);
 
+
+  // The site assistant. Its replies come from fixed rules over the live simulation; its steps are the same calls the
+  // manual panels make, so every change it makes is a recorded decision in the shift's history.
+  const chatId = useRef(1);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [{
+    id: 0, role: 'assistant', suggestions: STARTERS,
+    text: 'Hi, I’m the site assistant. Tell me what’s happening on site and I’ll play it out in the simulation: a road closure, protesters blocking a road, rain, a grader request. I can zoom into any part of the site with its live numbers, and I remember past shifts. Upload a shift log to rebuild a day you’ve already had.',
+  }]);
+  const [thinking, setThinking] = useState(false);
+  const say = useCallback((message: Omit<ChatMessage, 'id'>) => setMessages((list) => [...list.slice(-80), { ...message, id: chatId.current++ }]), []);
+  const focusOn = useCallback((target: FocusTarget) => {
+    setSiteFocus(target);
+    if (target.kind === 'truck') { setSelected(target.id); setFollow(true); return; }
+    setFollow(false);
+    setView((v) => ({ name: v.name, nonce: v.nonce + 1, focus: target }));
+  }, []);
+  const chatEdge = mode === 'memory' && sim.memory ? sim.memory.recording.end.time : live.time;
+  const chatRef = useRef({ sim, live, frame, mode, edge: chatEdge, startFresh, requestNewRun, showHandoff, loadExamples, dismissWelcome });
+  useLayoutEffect(() => { chatRef.current = { sim, live, frame, mode, edge: chatEdge, startFresh, requestNewRun, showHandoff, loadExamples, dismissWelcome }; });
+  const runSteps = useCallback((steps: Step[]) => {
+    const c = chatRef.current;
+    for (const step of steps) {
+      switch (step.kind) {
+        case 'apply': c.dismissWelcome(); if (!c.sim.apply(step.config)) return; break;
+        case 'restart': c.dismissWelcome(); if (c.sim.unsaved) { c.requestNewRun(step.config); return; } c.startFresh(step.config); break;
+        case 'grade': c.sim.grade(step.segment); break;
+        case 'note': c.sim.note(step.text); break;
+        case 'focus': focusOn(step.target); break;
+        case 'overview': requestView('overview'); break;
+        case 'play': c.dismissWelcome(); setTimeout(() => { if (!chatRef.current.sim.playing) chatRef.current.sim.togglePlay(); }, 60); break;
+        case 'pause': c.sim.setPlaying(false); break;
+        case 'speed': c.sim.setSpeed(step.value); break;
+        case 'seek': c.sim.seek(step.time); break;
+        case 'live': c.sim.returnLive(); break;
+        case 'save': c.sim.save(); break;
+        case 'handoff': c.showHandoff(); break;
+        case 'examples': c.loadExamples(); break;
+        case 'manual': setTab(step.tab); setSide('manual'); break;
+      }
+    }
+  }, [focusOn, requestView]);
+  const sendChat = useCallback((text: string) => {
+    say({ role: 'user', text });
+    setThinking(true);
+    setTimeout(() => {
+      const c = chatRef.current;
+      const reply = interpret(text, { live: c.live, viewing: c.frame, mode: c.mode, stored: c.sim.stored, linkedId: c.sim.linkedId, edge: c.edge });
+      setThinking(false);
+      say({ role: 'assistant', text: reply.text, suggestions: reply.suggestions });
+      runSteps(reply.steps);
+    }, 280);
+  }, [say, runSteps]);
+
+  /** A shift log, from a file or a sample: say what each line became, then replay it as a memory or run it live. */
+  const readLog = useCallback((text: string, source: string) => {
+    const log = parseShiftLog(text);
+    const kept = log.lines.filter((l) => l.ok), skipped = log.lines.filter((l) => !l.ok);
+    if (!kept.length) { say({ role: 'assistant', text: `I couldn’t find any timed events in ${source}. Each line should start with a clock time, like “8:30 AM closed the narrow cut”.` }); return; }
+    const name = logTitle(text).replace(/^Reconstructed · /, '');
+    say({
+      role: 'assistant',
+      text: `Read ${source}: ${kept.length} event${kept.length > 1 ? 's' : ''}${skipped.length ? `, ${skipped.length} line${skipped.length > 1 ? 's' : ''} skipped` : ''}.\n${kept.slice(0, 9).map((l) => `• ${l.line.slice(0, 60)} → ${l.became}`).join('\n')}${kept.length > 9 ? `\n…and ${kept.length - 9} more` : ''}`,
+      actions: [
+        { label: 'Replay it as a memory', tone: 'primary', run: () => {
+          const { run, skipped: left } = reconstruct(text, true);
+          say({ role: 'assistant', text: `Rebuilt “${run.name}” second by second: ${Math.round(run.summary.processed / run.summary.target * 100)}% of target in the model. It’s in memory now, so I’ll recall it when a similar shift comes up.${left.length ? ` Left out: ${left.join(' ')}` : ''}`, suggestions: ['What did we try last time?', 'Back to live'] });
+          setTimeout(() => chatRef.current.sim.openMemory(run.id), 450);
+        } },
+        { label: 'Run live from its conditions', run: () => {
+          const config = { ...log.config, name: name.slice(0, 70) || log.config.name };
+          say({ role: 'assistant', text: `Starting a live run with the log’s weather, road problem, and services. The decisions are yours this time: tell me what to do as it unfolds.`, suggestions: ['Play', 'How are we doing?'] });
+          runSteps([{ kind: 'restart', config }]);
+        } },
+      ],
+    });
+  }, [say, reconstruct, runSteps]);
+
+  const readFile = useCallback((file: File) => {
+    if (file.size > 200_000) { say({ role: 'assistant', text: `${file.name} is too large. Shift logs and scenarios are a few kilobytes.` }); return; }
+    say({ role: 'user', text: `Uploaded ${file.name}` });
+    file.text().then((text) => {
+      if (/\.json$/i.test(file.name) || /^\s*\{/.test(text)) {
+        try {
+          const raw = JSON.parse(text) as Record<string, unknown>;
+          const config = validateConfig(raw.config ?? raw);
+          const closed = Object.entries(config.roads).filter(([, r]) => !r.open).length;
+          say({ role: 'assistant', text: `Read the scenario “${config.name}”: ${config.trucks.length} trucks, target ${config.target.toLocaleString('en-US')} t, ${config.rain.some((r) => r > 0) ? `rain up to ${Math.max(...config.rain)} mm/hr` : 'dry'}${closed ? `, ${closed} road${closed > 1 ? 's' : ''} closed` : ''}.`,
+            actions: [{ label: 'Start a run with it', tone: 'primary', run: () => runSteps([{ kind: 'restart', config }]) }] });
+        } catch (error) {
+          say({ role: 'assistant', text: `That file isn’t a scenario I can use: ${error instanceof Error ? error.message : 'unreadable JSON'}.` });
+        }
+        return;
+      }
+      readLog(text, file.name);
+    }, () => say({ role: 'assistant', text: `I couldn’t read ${file.name}.` }));
+  }, [say, readLog, runSteps]);
+  const readSample = useCallback((kind: 'storm' | 'protest') => {
+    say({ role: 'user', text: kind === 'storm' ? 'Load the sample storm log' : 'Load the sample protest log' });
+    readLog(kind === 'storm' ? EXAMPLE_LOG : EXAMPLE_PROTEST_LOG, kind === 'storm' ? 'the sample storm log' : 'the sample protest log');
+  }, [say, readLog]);
+
   // When this shift first runs into weather, a road problem, or a queue, say so if memory holds a similar shift.
   const recalledRun = useRef(-1);
   useEffect(() => {
@@ -213,7 +322,8 @@ export default function SimulationApp() {
     recalledRun.current = sim.runKey;
     const best = found[0];
     notify(`Memory holds ${found.length} similar past shift${found.length > 1 ? 's' : ''}. Best recorded: “${best.run.name}”, ${Math.round(best.episode.progress * 100)}% of target. Tried: ${decisionsLine(best.episode)}`, 'info', { label: 'See what was tried', onSelect: () => openTab('memory') });
-  }, [mode, live.events, live.config, sim.runKey, sim.stored, sim.linkedId, notify, openTab]);
+    say({ role: 'assistant', text: `This shift is starting to look like ${found.length} past shift${found.length > 1 ? 's' : ''} in memory. The best one, “${best.run.name}”, reached ${Math.round(best.episode.progress * 100)}% of target. What was tried: ${decisionsLine(best.episode)}`, suggestions: ['What did we try last time?', 'How are we doing?'] });
+  }, [mode, live.events, live.config, sim.runKey, sim.stored, sim.linkedId, notify, openTab, say]);
 
   const showAssumptions = useCallback((group?: string) => setDialog({
     title: 'Assumptions & sources',
@@ -326,6 +436,7 @@ export default function SimulationApp() {
       <World config={frame.config} motionRef={sim.motionRef} selected={selected} onSelect={select} follow={follow && !!selected} onFollowEnd={endFollow}
         labels={prefs.labels} economy={prefs.economy} view={view} reducedMotion={reducedMotion} onStats={onStats} onLowFps={onLowFps} />
       <Kpis frame={frame} baseline={sim.baseline} />
+      {siteFocus && <SiteCard frame={frame} target={siteFocus} onClose={() => setSiteFocus(null)} />}
       <StageHud frame={frame} mode={mode} liveTime={live.time} memoryName={sim.memory?.name} selected={selected} follow={follow} view={view.name}
         labels={prefs.labels} economy={prefs.economy} showStats={showStats} stats={stats}
         onView={requestView} onLabels={() => updatePrefs({ labels: !prefs.labels })} onEconomy={() => updatePrefs({ economy: !prefs.economy })} onStats={() => setShowStats((v) => !v)}
@@ -348,11 +459,19 @@ export default function SimulationApp() {
       onSave={() => sim.save()} onNewRun={() => requestNewRun(live.config)} />
 
     <aside className="side" id="side-panel" aria-label="Simulation panels">
-      <nav className="tabs" role="tablist" aria-label="Panels">
+      <nav className="side-switch" role="tablist" aria-label="Assistant or manual controls">
+        <button role="tab" id="tab-assistant" aria-selected={side === 'assistant'} aria-controls="panel-assistant" className={side === 'assistant' ? 'is-on' : ''} onClick={() => setSide('assistant')}><Bot size={15} />Assistant</button>
+        <button role="tab" id="tab-manual" aria-selected={side === 'manual'} aria-controls="panel-manual" className={side === 'manual' ? 'is-on' : ''} onClick={() => setSide('manual')}><Wrench size={15} />Manual{sim.stored.length > 0 && <span className="tab-badge">{sim.stored.length}</span>}</button>
+        <button className="icon-btn drawer-close" aria-label="Close panel" onClick={() => setDrawer(false)}><X size={16} /></button>
+      </nav>
+      <div className="side-chat" role="tabpanel" id="panel-assistant" aria-labelledby="tab-assistant" hidden={side !== 'assistant'}>
+        <AssistantPanel messages={messages} busy={thinking} onSend={sendChat} onFile={readFile} onSample={readSample} />
+      </div>
+      {side === 'manual' && <div className="side-manual" role="tabpanel" id="panel-manual" aria-labelledby="tab-manual">
+      <nav className="tabs" role="tablist" aria-label="Manual panels">
         {tabs.map(({ id, label, icon: Icon, badge }) => <button key={id} role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} className={tab === id ? 'is-on' : ''} onClick={() => setTab(id)}>
           <Icon size={15} />{label}{badge && <span className="tab-badge">{badge}</span>}
         </button>)}
-        <button className="icon-btn drawer-close" aria-label="Close panel" onClick={() => setDrawer(false)}><X size={16} /></button>
       </nav>
       <div className="side-scroll" ref={scroller} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === 'conditions' && <ConditionsPanel draft={draft} setDraft={setDraft} applied={mode === 'live' ? live.config : frame.config} mode={mode} onApply={applyFromEditor} onOpenSite={showRoads} onAssumptions={showAssumptions} notify={notify}
@@ -362,6 +481,7 @@ export default function SimulationApp() {
           baseline={sim.baseline} baselineId={sim.baselineId} onSave={sim.save} onOpen={sim.openMemory} onClose={sim.returnLive} onRemove={requestRemove}
           onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} onExamples={loadExamples} onHandoff={showHandoff} onRecallSeen={markRecallSeen} onReconstruct={reconstruct} />}
       </div>
+      </div>}
     </aside>
     <div className="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
 

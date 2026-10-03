@@ -6,12 +6,13 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { rainAt } from '../simulator/model';
 import type { SimConfig } from '../simulator/model';
+import type { FocusTarget } from '../simulator/assistant';
 import type { Motion } from '../simulator/useSimulator';
 import { elevationAlong, nodes, segmentTable, segments } from '../simulator/site';
 import { Dust, Excavator, Fleet, fleetPose } from './Machines';
 import { phaseColor, phaseLabels } from '../simulator/phases';
 import type { Anchors, DustEmitter } from './Machines';
-import { PRODUCT_PILE, siteBounds, Terrain, WASTE_PILE } from './Terrain';
+import { Protests, PRODUCT_PILE, siteBounds, Terrain, WASTE_PILE } from './Terrain';
 
 export interface SceneStats { fps: number; frameMs: number; calls: number; triangles: number; geometries: number; textures: number }
 export type ViewName = 'overview' | 'loading' | 'haul' | 'dump';
@@ -25,7 +26,7 @@ interface Props {
   onFollowEnd: () => void;
   labels: boolean;
   economy: boolean;
-  view: { name: ViewName; nonce: number };
+  view: { name: ViewName; nonce: number; focus?: FocusTarget | null };
   reducedMotion: boolean;
   onStats: (value: SceneStats) => void;
   onLowFps: () => void;
@@ -79,7 +80,21 @@ function fit(outline: THREE.Vector3[], aspect: number, elevation: number, yaw: n
   return { position: probe.position.clone(), target };
 }
 
-function viewFor(name: ViewName, config: SimConfig, aspect: number) {
+/** A close framing of one place or road, asked for by the assistant. */
+function focusView(focus: FocusTarget, config: SimConfig, aspect: number) {
+  if (focus.kind === 'segment') {
+    const length = config.roads[focus.id].length;
+    const p = segmentTable(focus.id, length).points;
+    return fit([p[0], p[Math.floor(p.length / 2)], p.at(-1)!].map((q) => pt(q.x, q.z, elevationAlong(focus.id, length, q.d))), aspect, 0.72, 0.35);
+  }
+  const id = focus.kind === 'node' ? focus.id : 'pit-junction';
+  if (id === 'crusher') return fit([at('crusher', -40, -30), at('crusher', 60, 40), pt(PRODUCT_PILE.x, PRODUCT_PILE.z, nodes.crusher.y)], aspect, 0.62, 0.3);
+  if (id === 'waste') return fit([at('waste', -30, -20), pt(WASTE_PILE.x, WASTE_PILE.z, nodes.waste.y), at('waste', 50, 10)], aspect, 0.62, 0.3);
+  return fit([at(id, -55, -45), at(id, 55, 45)], aspect, 0.66, 0.4);
+}
+
+function viewFor(name: ViewName, config: SimConfig, aspect: number, focus?: FocusTarget | null) {
+  if (focus && focus.kind !== 'truck') return focusView(focus, config, aspect);
   if (name === 'loading') return fit([at('north'), at('west'), at('pit-junction'), at('north', -60, -40), at('west', -60, 40)], aspect, 0.62, 0.5);
   if (name === 'haul') {
     const length = config.roads['narrow-cut'].length;
@@ -128,7 +143,7 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
   // Camera moves are short, eased tweens; reduced motion snaps directly.
   const first = useRef(true);
   useEffect(() => {
-    const goal = viewFor(view.name, config, size.width / Math.max(1, size.height));
+    const goal = viewFor(view.name, config, size.width / Math.max(1, size.height), view.focus);
     allow(goal);
     if (first.current && !reducedMotion) {
       camera.position.copy(goal.position).multiplyScalar(1.6).setY(goal.position.y * 2.1);
@@ -146,7 +161,7 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
   useEffect(() => {
     if (first.current || userMoved.current || followRef.current) return;
     const handle = window.setTimeout(() => {
-      const goal = viewFor(view.name, config, size.width / Math.max(1, size.height));
+      const goal = viewFor(view.name, config, size.width / Math.max(1, size.height), view.focus);
       allow(goal);
       tween.current = { fromP: camera.position.clone(), fromT: controls.target.clone(), toP: goal.position, toT: goal.target, t: 0, duration: reducedMotion ? 0.001 : 0.5 };
     }, 150);
@@ -382,6 +397,7 @@ export const World = memo(function World(props: Props) {
         onPointerMissed={() => onSelect(null)} aria-label="3D view of the simulated haul operation">
         <Atmosphere motionRef={motionRef} economy={economy} lampsRef={lamps} />
         <Terrain config={config} motionRef={motionRef} anchors={anchors} lampsRef={lamps} />
+        <Protests config={config} motionRef={motionRef} anchors={anchors} />
         <Excavator id="north" motionRef={motionRef} anchors={anchors} />
         <Excavator id="west" motionRef={motionRef} anchors={anchors} />
         <Fleet motionRef={motionRef} fleetSize={config.trucks.length} selected={selected} hovered={hovered} onSelect={onSelect} anchors={anchors} dust={dust} economy={economy} />
@@ -407,6 +423,7 @@ export const World = memo(function World(props: Props) {
       <span data-anchor="soft-spot" className="scene-label zone warn">Soft spot</span>
       <span data-anchor="grader" data-kind="machine" className="scene-label machine"><b>G-01</b><span>Motor grader</span></span>
       <span data-anchor="ring" className="scene-label zone">Ring road</span>
+      {(config.protests ?? []).map((id) => <span key={id} data-anchor={`protest-${id}`} className="scene-label zone warn protest">Protest sit-in · road blocked</span>)}
       <span data-anchor="narrow-cut" className={`scene-label zone ${config.roads['narrow-cut'].open ? '' : 'warn'}`}>{config.roads['narrow-cut'].open ? 'Narrow cut · single lane' : 'Narrow cut · closed'}</span>
     </div>
   </div>;

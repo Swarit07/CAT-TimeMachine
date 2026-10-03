@@ -53,6 +53,8 @@ export interface SimConfig {
   weather: string;
   issue: RoadIssue | null;
   roads: Record<SegmentId, RoadSettings>;
+  /** Roads closed by a protest sit-in. Each is also closed in `roads`; absent when there is none, so older runs are unchanged. */
+  protests?: SegmentId[];
 }
 
 export type TruckPhase = 'unassigned' | 'returning' | 'approaching' | 'loading' | 'hauling' | 'waiting-unload' | 'unloading' | 'unavailable';
@@ -349,6 +351,12 @@ export function validateConfig(value: unknown): SimConfig {
       condition: num(r.condition, roadLimits.condition, `${seg.label} starting condition`),
     };
   }
+  // A protest only holds a road that is closed: reopening the road ends the sit-in.
+  if (raw.protests !== undefined) {
+    if (!Array.isArray(raw.protests)) throw new Error('Protests must be a list of road segments.');
+    const held = segmentIds.filter((id) => (raw.protests as unknown[]).includes(id) && !result.roads[id].open);
+    if (held.length) result.protests = held;
+  }
   return result;
 }
 
@@ -380,6 +388,8 @@ const serviceText = (config: SimConfig, t: TruckSpec) => t.serviceAt === null ? 
 const number = (value: number, unit: string) => `${value.toLocaleString()}${unitText(unit)}`;
 
 /** Every difference between two configurations, in plain language, and whether it requires a new run. */
+const protestText = (c: SimConfig) => c.protests?.length ? c.protests.map((id) => segmentById[id].label).join(', ') : 'none';
+
 export function diffConfig(a: SimConfig, b: SimConfig): ConfigChange[] {
   const changes: ConfigChange[] = [];
   const push = (key: string, label: string, from: string, to: string, structural: boolean) => { if (from !== to) changes.push({ key, label, from, to, structural }); };
@@ -424,6 +434,7 @@ export function diffConfig(a: SimConfig, b: SimConfig): ConfigChange[] {
     push(`roads.${seg.id}.drainage`, `${seg.label} drainage`, `${ra.drainage}%`, `${rb.drainage}%`, true);
     push(`roads.${seg.id}.condition`, `${seg.label} starting condition`, `${ra.condition}`, `${rb.condition}`, true);
   }
+  push('protests', 'Protest sit-in', protestText(a), protestText(b), false);
   return changes;
 }
 
