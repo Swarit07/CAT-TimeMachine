@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { drawnPose, modelOf } from '../simulator/engine';
+import { drawnPoseBetween, modelOf } from '../simulator/engine';
 import type { Motion } from '../simulator/useSimulator';
 import { nodes } from '../simulator/site';
 import type { LoaderId } from '../simulator/site';
@@ -31,15 +31,12 @@ const m = new THREE.Matrix4(), bedM = new THREE.Matrix4(), tmp = new THREE.Matri
 const identity = new THREE.Quaternion(), loadOffset = new THREE.Vector3(0, 0.25, 3.85), loadScale = new THREE.Vector3(1, 1, 1);
 const xAxis = new THREE.Vector3(1, 0, 0);
 const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
-const angleLerp = (a: number, b: number, t: number) => { const d = ((b - a) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI; return a + d * t; };
 
 /** Blended pose of one truck for this animation frame (used by the follow camera). */
 export function fleetPose(motion: Motion, index: number) {
   const b = motion.to.trucks[index];
   const a = motion.from.trucks[index]?.id === b.id ? motion.from.trucks[index] : b;
-  const pb = drawnPose(b, motion.to), pa = a === b ? pb : drawnPose(a, motion.from);
-  const k = Math.hypot(pb.x - pa.x, pb.z - pa.z) < 40 ? motion.alpha : 1;
-  return { x: pa.x + (pb.x - pa.x) * k, y: pa.y + (pb.y - pa.y) * k, z: pa.z + (pb.z - pa.z) * k, heading: angleLerp(pa.heading, pb.heading, k) };
+  return drawnPoseBetween(a, motion.from, b, motion.to, motion.alpha);
 }
 
 export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hovered, onSelect, anchors, dust, economy }: FleetProps) {
@@ -66,16 +63,9 @@ export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hover
     for (let i = 0; i < count; i++) {
       const b = to.trucks[i];
       const a = from.trucks[i] && from.trucks[i].id === b.id ? from.trucks[i] : b;
-      const pb = drawnPose(b, to), pa = a === b ? pb : drawnPose(a, from);
-      // Blend neighbouring seconds; a jump longer than a second of travel snaps instead of gliding across the site.
-      const near = Math.hypot(pb.x - pa.x, pb.z - pa.z) < 40;
-      const k = near ? alpha : 1;
-      const px = pa.x + (pb.x - pa.x) * k, pz = pa.z + (pb.z - pa.z) * k, py = pa.y + (pb.y - pa.y) * k;
-      const heading = angleLerp(pa.heading, pb.heading, k);
-      const pitch = pa.pitch + (pb.pitch - pa.pitch) * k;
-      const tilt = pa.tilt + (pb.tilt - pa.tilt) * k;
-      const fill = pa.fill + (pb.fill - pa.fill) * k;
-      const speed = a.speed + (b.speed - a.speed) * k;
+      // Between neighbouring seconds: along the route while driving, blended otherwise (engine.drawnPoseBetween).
+      const { x: px, y: py, z: pz, heading, pitch, tilt, fill } = drawnPoseBetween(a, from, b, to, alpha);
+      const speed = a.speed + (b.speed - a.speed) * alpha;
       q.setFromEuler(euler.set(-pitch, heading, 0));
       s.setScalar(modelOf(b).drawScale);
       m.compose(v.set(px, py + ROAD_Y, pz), q, s);

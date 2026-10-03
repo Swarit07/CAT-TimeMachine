@@ -4,7 +4,7 @@ import { lengthLimits, loaderIds, nodes, segmentById, segmentIds, segments } fro
 import type { Leg, LoaderId, NodeId, RoadSettings, SegmentId, StandArea } from './site.ts';
 
 /** Bump when the step function changes in a way that would alter replayed outcomes. */
-export const ENGINE_VERSION = 5;
+export const ENGINE_VERSION = 6;
 export const MAX_TRUCKS = 10;
 
 export interface TruckSpec {

@@ -73,24 +73,51 @@ type Point = { x: number; z: number };
 export type Outline = [Point, Point, Point, Point];
 
 /**
- * Plan outline of the generic haul truck as the scene draws it at Cat 745 scale, in metres from its origin (on the
- * ground, centred across the truck): ± `half` across, `front` ahead and `rear` behind. These are the extents of the
- * drawn wheels, frame, and dump-body canopy, checked against the scene geometry by a test; with the body fully raised
- * its tail reaches `tippedRear` behind. Other models are drawn at their `drawScale`. Not a manufacturer dimension.
+ * Side view of the generic haul truck as the scene draws it at Cat 745 scale, in metres from its origin (on the
+ * ground, centred across the truck), z ahead and y up: the convex hull of the frame, cab, lights, and spinning wheels,
+ * and that of the dump body with any load, about its hinge. A test checks both against the scene geometry. Other
+ * models are drawn at their `drawScale`. Not a manufacturer dimension.
  */
-export const TRUCK_BODY = { front: 6.25, rear: 4.8, half: 3.225, tippedRear: 6.45 } as const;
+const CHASSIS_SIDE: [number, number][] = [[-4.8, 1.25], [-3.636, 0.334], [-3.347, 0.112], [-3.011, -0.027], [-2.65, -0.075], [2.85, -0.075], [3.211, -0.027], [3.547, 0.112], [3.836, 0.334], [5.558, 2.146], [4.375, 5.96], [3.425, 6.245], [2.84, 6.25], [2.56, 6.25], [-4.8, 2.05]];
+const DUMP_SIDE: [number, number][] = [[-0.25, 0.1], [-0.2, -0.16], [7.9, -0.16], [10.6, 2.83], [10.6, 3.07], [7.7, 3.07], [-0.25, 2.44], [-0.25, 0.6]];
+const HINGE = { z: -4.35, y: 2.75 };
+/** Rounding allowance on the side-view coordinates, metres. */
+const ROUNDING = 0.002;
+
+/**
+ * How far the drawn truck reaches ahead of and behind its origin in plan, with its dump body raised `tilt` radians,
+ * on a grade that pitches it `pitch` radians (nose up positive). Exact for the drawn geometry: downhill the cab roof
+ * leans out ahead of the bumper, and a raised body swings its tail back.
+ */
+export function reach(tilt = 0, pitch = 0) {
+  const ct = Math.cos(tilt), st = Math.sin(tilt), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  let front = -Infinity, rear = -Infinity;
+  const add = (z: number, y: number) => { const along = z * cp - y * sp; if (along > front) front = along; if (-along > rear) rear = -along; };
+  for (const [z, y] of CHASSIS_SIDE) add(z, y);
+  for (const [z, y] of DUMP_SIDE) add(HINGE.z + z * ct - y * st, HINGE.y + y * ct + z * st);
+  return { front: front + ROUNDING, rear: rear + ROUNDING };
+}
+
+/**
+ * The drawn truck in plan on level ground with its body down: ± `half` across, `front` ahead and `rear` behind.
+ * Pitch and a raised body change only how far it reaches ahead and behind (`reach`); its width never changes.
+ */
+export const TRUCK_BODY = { ...reach(), half: 3.225 } as const;
 /** Clear space the layout keeps between truck bodies, metres. */
 export const CLEARANCE = 0.5;
 /** Distance from a two-way road's centreline to the middle of each lane (keep right): a body width plus clearance apart. */
 export const LANE = 3.5;
 
-/** The four corners of a truck body at `pose`; `raised` (0 to 1) is how far its dump body is tipped. */
-export function outline(pose: Pose, scale = 1, raised = 0): Outline {
+function box(pose: Pose, front: number, rear: number, half: number): Outline {
   const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
-  const f = TRUCK_BODY.front * scale, h = TRUCK_BODY.half * scale;
-  const r = (TRUCK_BODY.rear + (TRUCK_BODY.tippedRear - TRUCK_BODY.rear) * Math.max(0, Math.min(1, raised))) * scale;
   const at = (a: number, b: number) => ({ x: pose.x + fx * a + fz * b, z: pose.z + fz * a - fx * b });
-  return [at(f, h), at(f, -h), at(-r, -h), at(-r, h)];
+  return [at(front, half), at(front, -half), at(-rear, -half), at(-rear, half)];
+}
+
+/** The four corners of a truck body at `pose`, its dump body raised `tilt` radians, pitched `pitch` radians by the grade. */
+export function outline(pose: Pose, scale = 1, tilt = 0, pitch = 0): Outline {
+  const r = tilt === 0 && pitch === 0 ? TRUCK_BODY : reach(tilt, pitch);
+  return box(pose, r.front * scale, r.rear * scale, TRUCK_BODY.half * scale);
 }
 
 /** Clear distance between two bodies along their best separating axis: negative when they overlap, by that much. */
@@ -236,8 +263,74 @@ export function lanePose(seg: SegmentId, length: number, node: NodeId, distance:
 export const roadsAt = Object.fromEntries((Object.keys(nodes) as NodeId[]).map((n) => [n, segments.filter((s) => s.from === n || s.to === n).map((s) => s.id)])) as Record<NodeId, SegmentId[]>;
 
 /**
- * Never stop closer to a node than this, metres: clear of another truck turning through the node, including as the
- * scene draws it between simulated seconds.
+ * Metres before and after a junction over which a truck turns from its lane on one road into its lane on the next,
+ * at least. A sharper turn starts further out, in steps of 3 m up to TURN_MAX, until its path bends no tighter than
+ * TURN_RADIUS: the lanes of roads that leave a junction at a narrow angle meet close to it.
+ */
+export const TURN = 9;
+export const TURN_MAX = 24, TURN_RADIUS = 4;
+const angleBetween = (a: number, b: number) => ((b - a) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+interface TurnCurve { span: number; p: [Point, Point, Point, Point]; samples: { t: number; d: number }[]; length: number; radius: number; grades: [number, number] }
+const turnCache = new Map<string, TurnCurve>();
+
+function turnCurve(node: NodeId, from: SegmentId, to: SegmentId, fromLength: number, toLength: number): TurnCurve {
+  const key = `${node}:${from}:${to}:${fromLength}:${toLength}`;
+  const cached = turnCache.get(key);
+  if (cached) return cached;
+  const grades: [number, number] = [legGrade({ seg: from, dir: segmentById[from].to === node ? 1 : -1 }, fromLength), legGrade({ seg: to, dir: segmentById[to].from === node ? 1 : -1 }, toLength)];
+  let curve: TurnCurve;
+  for (let span = TURN; ; span += 3) {
+    const a = lanePose(from, fromLength, node, span, true), b = lanePose(to, toLength, node, span, false);
+    // Handles that make a symmetric turn a near-circular arc, and no turn a straight line.
+    const turn = Math.abs(angleBetween(a.heading, b.heading)), chord = Math.hypot(b.x - a.x, b.z - a.z);
+    const handle = chord * (turn < 1e-6 ? 1 / 3 : 2 / 3 * Math.tan(turn / 4) / Math.sin(turn / 2));
+    const p: TurnCurve['p'] = [a, { x: a.x + Math.sin(a.heading) * handle, z: a.z + Math.cos(a.heading) * handle }, { x: b.x - Math.sin(b.heading) * handle, z: b.z - Math.cos(b.heading) * handle }, b];
+    const samples: TurnCurve['samples'] = [];
+    let d = 0, last = p[0], radius = Infinity;
+    for (let i = 0; i <= 64; i++) {
+      const t = i / 64, q = cubic(p, t), v = cubic(p, t, 1), w = cubic(p, t, 2);
+      d += Math.hypot(q.x - last.x, q.z - last.z); last = q; samples.push({ t, d });
+      radius = Math.min(radius, Math.hypot(v.x, v.z) ** 3 / Math.max(1e-12, Math.abs(v.x * w.z - v.z * w.x)));
+    }
+    curve = { span, p, samples, length: d, radius, grades };
+    if (radius >= TURN_RADIUS || span >= TURN_MAX) break;
+  }
+  if (turnCache.size > 400) turnCache.clear();
+  turnCache.set(key, curve);
+  return curve;
+}
+/** A point on the cubic, or its first or second derivative. */
+function cubic(p: TurnCurve['p'], t: number, derivative: 0 | 1 | 2 = 0) {
+  const u = 1 - t;
+  const w = derivative === 0 ? [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t] : derivative === 1 ? [-3 * u * u, 3 * u * u - 6 * u * t, 6 * u * t - 3 * t * t, 3 * t * t] : [6 * u, 6 * t - 12 * u, 6 * u - 12 * t, 6 * t];
+  return { x: w[0] * p[0].x + w[1] * p[1].x + w[2] * p[2].x + w[3] * p[3].x, z: w[0] * p[0].z + w[1] * p[1].z + w[2] * p[2].z + w[3] * p[3].z };
+}
+
+/** Metres before (and after) `node` at which a truck turning from road `from` onto road `to` leaves (and rejoins) its lanes. */
+export const turnSpan = (node: NodeId, from: SegmentId, to: SegmentId, roads: Record<SegmentId, { length: number }>) => turnCurve(node, from, to, roads[from].length, roads[to].length).span;
+/** The tightest bend on that turn's path, metres of radius. */
+export const turnRadius = (node: NodeId, from: SegmentId, to: SegmentId, roads: Record<SegmentId, { length: number }>) => turnCurve(node, from, to, roads[from].length, roads[to].length).radius;
+
+/**
+ * A truck `u` metres into its turn through `node` from road `from` onto road `to` (0 to twice its span): a smooth curve
+ * from its lane `turnSpan` metres before the node to its lane the same distance after, with the grade blended across
+ * it. The path is shorter than the road it replaces, most on sharp turns, so the truck is drawn slowing through them.
+ * The engine, the scene, and the junction zones all use this path.
+ */
+export function turnPose(node: NodeId, from: SegmentId, to: SegmentId, roads: Record<SegmentId, { length: number }>, u: number): Pose & { grade: number } {
+  const curve = turnCurve(node, from, to, roads[from].length, roads[to].length);
+  const k = Math.max(0, Math.min(1, u / (2 * curve.span)));
+  const target = k * curve.length, s = curve.samples;
+  let lo = 0, hi = s.length - 1;
+  while (lo + 1 < hi) { const mid = (lo + hi) >> 1; if (s[mid].d <= target) lo = mid; else hi = mid; }
+  const t = s[lo].t + (s[hi].t - s[lo].t) * (s[hi].d > s[lo].d ? (target - s[lo].d) / (s[hi].d - s[lo].d) : 0);
+  const at = cubic(curve.p, t), v = cubic(curve.p, t, 1);
+  const blend = k * k * (3 - 2 * k);
+  return { x: at.x, z: at.z, heading: Math.atan2(v.x, v.z), grade: curve.grades[0] + (curve.grades[1] - curve.grades[0]) * blend };
+}
+
+/**
+ * Never stop closer to a node than this, metres. Zones also reach past every turn through the node (`zones`).
  */
 const MIN_STOP = 20;
 /** How far each node's zone reaches back along each road that meets it, metres. */
@@ -246,39 +339,54 @@ const zoneCache = new Map<string, Zones>();
 
 /**
  * Each node's zone, in metres back along each road that meets it. Trucks stop at its edge and move inside it one at
- * a time, so trucks waiting on different roads, crossing, entering, or leaving a stand never meet; a leaving truck
- * frees it at the same distance out. Where roads meet, the zone reaches the distance beyond which a truck in either
- * lane of that road is at least CLEARANCE from a truck anywhere in either lane of every other road there, so it
- * follows the configured lengths (roads that leave a junction side by side give it a longer zone). At a service point
- * or the ready line it is at least STAND_STOP, clear of every manoeuvre into and out of the stands.
+ * a time, so trucks waiting on different roads, crossing, turning, entering, or leaving a stand never meet; a leaving
+ * truck frees it at the same distance out. Where roads meet, the zone reaches the distance beyond which a truck in
+ * either lane of that road is at least CLEARANCE from a truck anywhere in either lane of every other road there, and
+ * from a truck anywhere on every turn through the node (`turnPose`), so it follows the configured lengths (roads that
+ * leave a junction side by side give it a longer zone). Bodies here reach as far as the steepest of these roads can
+ * pitch them. At a service point or the ready line it is at least STAND_STOP, clear of every manoeuvre into and out of
+ * the stands.
  */
 export function zones(roads: Record<SegmentId, { length: number }>): Zones {
   const key = segmentIds.map((id) => roads[id].length).join('|');
   const cached = zoneCache.get(key);
   if (cached) return cached;
   const result = {} as Zones;
-  const CELL = 16, near = 2 * Math.hypot(TRUCK_BODY.front, TRUCK_BODY.half);
+  const CELL = 16;
   for (const node of Object.keys(nodes) as NodeId[]) {
     const ends = roadsAt[node];
     const extent: Partial<Record<SegmentId, number>> = {};
     if (ends.length > 1) {
-      // Bodies in both lanes every metre along every road here, indexed by grid cell.
+      const pitch = Math.max(...ends.map((id) => Math.atan(Math.abs(segmentRise(id)) / roads[id].length)));
+      const up = reach(0, pitch), down = reach(0, -pitch);
+      const front = Math.max(up.front, down.front), rear = Math.max(up.rear, down.rear);
+      const body = (p: Pose) => box(p, front, rear, TRUCK_BODY.half);
+      const near = 2 * Math.hypot(front, TRUCK_BODY.half);
+      // Bodies in both lanes every metre along every road here, and every half metre along every turn through here,
+      // indexed by grid cell. A turn belongs to no single road, so it is checked against all of them.
       const samples = new Map<SegmentId, { d: number; p: Pose; o: Outline }[]>();
-      const grid = new Map<string, { id: SegmentId; p: Pose; o: Outline }[]>();
+      const grid = new Map<string, { id: SegmentId | null; p: Pose; o: Outline }[]>();
+      const index = (id: SegmentId | null, p: Pose, o: Outline) => {
+        const cell = `${Math.floor(p.x / CELL)},${Math.floor(p.z / CELL)}`;
+        if (!grid.has(cell)) grid.set(cell, []);
+        grid.get(cell)!.push({ id, p, o });
+      };
       for (const id of ends) {
         const list: { d: number; p: Pose; o: Outline }[] = [];
         for (let d = 0; d <= roads[id].length; d += 1) for (const inbound of [true, false]) {
-          const p = lanePose(id, roads[id].length, node, d, inbound), o = outline(p);
+          const p = lanePose(id, roads[id].length, node, d, inbound), o = body(p);
           list.push({ d, p, o });
-          const cell = `${Math.floor(p.x / CELL)},${Math.floor(p.z / CELL)}`;
-          if (!grid.has(cell)) grid.set(cell, []);
-          grid.get(cell)!.push({ id, p, o });
+          index(id, p, o);
         }
         samples.set(id, list);
       }
+      for (const from of ends) for (const to of ends) if (from !== to) {
+        const span = turnSpan(node, from, to, roads);
+        for (let u = 0; u <= 2 * span + 1e-9; u += 0.5) { const p = turnPose(node, from, to, roads, u); index(null, p, body(p)); }
+      }
       for (const id of ends) {
-        let reach = 0;
-        // Furthest first: the first body that touches another road's body sets the zone.
+        let far = 0;
+        // Furthest first: the first body that touches another road's body, or a turn, sets the zone.
         for (const a of [...samples.get(id)!].reverse()) {
           const cx = Math.floor(a.p.x / CELL), cz = Math.floor(a.p.z / CELL);
           let hit = false;
@@ -288,9 +396,9 @@ export function zones(roads: Record<SegmentId, { length: number }>): Zones {
               if (gapBetween(a.o, b.o) < CLEARANCE) { hit = true; break; }
             }
           }
-          if (hit) { reach = a.d; break; }
+          if (hit) { far = a.d; break; }
         }
-        extent[id] = Math.ceil(reach) + 1;
+        extent[id] = Math.ceil(far) + 1;
       }
     }
     result[node] = Object.fromEntries(ends.map((id) => {

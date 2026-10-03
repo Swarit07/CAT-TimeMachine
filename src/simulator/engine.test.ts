@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { addNote, advance, applyConfig, BAYS, capAt, createRun, densityOf, drawnOutline, drawnPose, GAP, gradingBlocked, isTravelling, legEnd, materialBalance, MAX_TILT, metrics, modelOf, startGrading, step, truckPose } from './engine.ts';
+import { addNote, advance, applyConfig, BAYS, capAt, createRun, densityOf, drawnOutline, drawnPose, drawnPoseBetween, GAP, gradingBlocked, isTravelling, legEnd, materialBalance, MAX_TILT, metrics, modelOf, startGrading, step, truckPose } from './engine.ts';
 import { fuelRate, GRADING, loadPlan, SOFT_SPOT, speedCap, truckModels } from './equipment.ts';
 import { cloneConfig, defaultConfig, diffConfig, presets, shiftSeconds, truckId } from './model.ts';
 import type { FaceSpec, SimConfig, SimState, SimTruck, TruckSpec } from './model.ts';
-import { CLEARANCE, findRoute, gapBetween, lanePose, lengthLimits, nodes, outline, roadsAt, segmentById, segments, segmentTable, servicePoints, STAND_BLEND, TRUCK_BODY, zones } from './site.ts';
+import { bayStand, CLEARANCE, findRoute, gapBetween, lanePose, legGrade, lengthLimits, nodes, outline, reach, readySlot, roadsAt, segmentById, segmentRise, segments, segmentTable, servicePoints, serviceSlot, STAND_BLEND, TRUCK_BODY, TURN, turnPose, turnRadius, turnSpan, zones } from './site.ts';
 import type { LoaderId, NodeId, SegmentId, StandArea } from './site.ts';
 import { parseScenario } from './storage.ts';
 
@@ -27,15 +28,26 @@ const storm = presets.find((p) => p.id === 'wet')!.config;
 
 /** Clear distance between two trucks' bodies as the scene draws them; negative when they overlap. */
 const bodyGap = (s: SimState, a: SimTruck, b: SimTruck) => gapBetween(drawnOutline(a, drawnPose(a, s)), drawnOutline(b, drawnPose(b, s)));
-/** The same, as the scene draws them `k` of the way from second `p` to second `s` (it blends neighbouring seconds). */
+/** The same, as the scene draws them `k` of the way from second `p` to second `s` (engine.drawnPoseBetween). */
 function bodyGapBetween(p: SimState, s: SimState, i: number, j: number, k: number) {
-  const at = (index: number) => {
-    const b = drawnPose(s.trucks[index], s), a = drawnPose(p.trucks[index], p);
-    const w = Math.hypot(b.x - a.x, b.z - a.z) < 40 ? k : 1;
-    const d = ((b.heading - a.heading) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
-    return drawnOutline(s.trucks[index], { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w, heading: a.heading + d * w, tilt: a.tilt + (b.tilt - a.tilt) * w });
-  };
+  const at = (index: number) => drawnOutline(s.trucks[index], drawnPoseBetween(p.trucks[index], p, s.trucks[index], s, k));
   return gapBetween(at(i), at(j));
+}
+/**
+ * The closest any two trucks come as drawn from second `p` to second `s`, sampled every `every` of the second. Pairs
+ * more than 45 m apart at both ends are skipped: neither is drawn more than a second's travel (under 14 m) from either end.
+ */
+function closestBetween(p: SimState, s: SimState, every = 0.1) {
+  const a = p.trucks.map((t) => drawnPose(t, p)), b = s.trucks.map((t) => drawnPose(t, s));
+  let worst = { gap: Infinity, at: s.time, ids: '' };
+  for (let i = 0; i < s.trucks.length; i++) for (let j = i + 1; j < s.trucks.length; j++) {
+    if (Math.min(Math.hypot(a[i].x - a[j].x, a[i].z - a[j].z), Math.hypot(b[i].x - b[j].x, b[i].z - b[j].z)) > 45) continue;
+    for (let k = 0; k <= 1 + 1e-9; k += every) {
+      const gap = bodyGapBetween(p, s, i, j, k);
+      if (gap < worst.gap) worst = { gap, at: p.time + k, ids: `${s.trucks[i].id}/${s.trucks[j].id}` };
+    }
+  }
+  return worst;
 }
 /** Moving inside `node`'s zone: past a stop line toward it, or not yet out of it on the way out. Stands are not moving. */
 function movingIn(s: SimState, t: SimTruck, node: NodeId) {
@@ -45,6 +57,14 @@ function movingIn(s: SimState, t: SimTruck, node: NodeId) {
   if (depth === undefined) return false;
   if (legEnd(leg) === node) return t.offset > length - depth + 1e-6 && !(legEnd(leg) === t.destination && !isTravelling(t) && t.offset >= length - 0.5);
   return t.offset < depth - 1e-6;
+}
+
+/** A zone changes hands only between seconds: no truck enters it in the second another leaves it, as they would be drawn together. */
+function assertHandover(p: SimState, s: SimState) {
+  for (const node of Object.keys(nodes) as NodeId[]) {
+    const ids = new Set([...p.trucks.filter((t) => movingIn(p, t, node)), ...s.trucks.filter((t) => movingIn(s, t, node))].map((t) => t.id));
+    assert.ok(ids.size <= 1, `${[...ids].join(', ')} move in the ${node} zone between ${p.time} and ${s.time}`);
+  }
 }
 
 /** Every physical and accounting rule the model promises, checked for one second. */
@@ -114,7 +134,7 @@ function assertInvariants(s: SimState) {
 test('every preset keeps every invariant each second and reaches a meaningful outcome', () => {
   for (const preset of presets) {
     let s = createRun(preset.config);
-    while (s.status === 'running') { s = step(s); assertInvariants(s); }
+    while (s.status === 'running') { const p = s; s = step(s); assertInvariants(s); assertHandover(p, s); }
     assert.ok(['complete', 'deadline', 'exhausted'].includes(s.status), preset.id);
     assert.ok(s.events.some((e) => /target reached|Shift ended|exhausted/i.test(e.title)), `${preset.id} records its outcome`);
   }
@@ -539,15 +559,23 @@ test('all trucks servicing together: two use the service bays, the rest their ow
   for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) assert.ok(bodyGap(at1500, at1500.trucks[i], at1500.trucks[j]) > 0.1, `T-0${i + 1}/T-0${j + 1} at 1,500 s`);
 });
 
-test('as drawn between seconds too, no two trucks touch, including ten trucks, closures, and long and short roads', () => {
-  const lengths = (which: 0 | 1) => Object.fromEntries(segments.map((seg) => [seg.id, { ...defaultConfig.roads[seg.id], length: lengthLimits(seg)[which] }])) as SimConfig['roads'];
+/** Every road at its posted limit raised to the highest a scenario allows, 50 km/h. */
+const at50 = (c: SimConfig): SimConfig => ({ ...c, roads: Object.fromEntries(segments.map((seg) => [seg.id, { ...c.roads[seg.id], speed: 50 }])) as SimConfig['roads'] });
+const roadLengths = (pick: (limits: [number, number, number], index: number) => number) => Object.fromEntries(segments.map((seg, i) => [seg.id, { ...defaultConfig.roads[seg.id], length: pick(lengthLimits(seg), i) }])) as SimConfig['roads'];
+
+test('as drawn between seconds too, no two trucks touch: ten trucks, closures, every road length, and 50 km/h', () => {
   const cases: { name: string; config: SimConfig; at?: [number, Partial<Record<SegmentId, Partial<SimConfig['roads']['narrow-cut']>>>][] }[] = [
     { name: 'Standard', config: defaultConfig }, { name: 'storm', config: storm },
     { name: 'ten trucks in the storm', config: { ...cloneConfig(storm), trucks: tenTrucks() } },
-    { name: 'shortest roads, ten trucks', config: config({ roads: lengths(0), trucks: tenTrucks() }) },
-    { name: 'longest roads', config: config({ roads: lengths(1) }) },
+    { name: 'shortest roads, ten trucks, 50 km/h', config: at50(config({ roads: roadLengths(([min]) => min), trucks: tenTrucks() })) },
+    { name: 'longest roads, ten trucks, 50 km/h', config: at50(config({ roads: roadLengths(([, max]) => max), trucks: tenTrucks() })) },
+    { name: 'alternate shortest and longest roads, ten trucks', config: config({ roads: roadLengths(([min, max], i) => i % 2 ? min : max), trucks: tenTrucks() }) },
     { name: 'cut and ring closed then cut reopened', config: config({ trucks: tenTrucks() }), at: [[540, { 'narrow-cut': { open: false }, 'ring-south': { open: false } }], [2040, { 'narrow-cut': { open: true } }]] },
     { name: 'crusher exits closed', config: config({ trucks: tenTrucks() }), at: [[1200, { 'crusher-approach': { open: false }, 'ring-east': { open: false } }], [2400, { 'crusher-approach': { open: true }, 'ring-east': { open: true } }]] },
+    // Two trucks following each other off the cut at speed: the second may not enter in the second the first leaves.
+    { name: 'face roads closed and reopened, ten trucks, 50 km/h', config: at50(config({ trucks: tenTrucks() })), at: [[900, { 'north-access': { open: false }, 'west-access': { open: false } }], [2100, { 'north-access': { open: true }, 'west-access': { open: true } }]] },
+    // Pulling into a ready-line place at speed, past trucks already parked there.
+    { name: 'a finite job, ten trucks, 50 km/h', config: at50(config({ trucks: tenTrucks(), reassign: false, faces: withFaces({ north: { ore: 100, waste: 0 }, west: { ore: 0, waste: 0 } }) })) },
     { name: 'cut closed', config: presets.find((p) => p.id === 'cut-closed')!.config },
   ];
   for (const { name, config: start, at } of cases) {
@@ -557,9 +585,85 @@ test('as drawn between seconds too, no two trucks touch, including ten trucks, c
       const p = s;
       s = step(s);
       assertInvariants(s);
-      for (let i = 0; i < s.trucks.length; i++) for (let j = i + 1; j < s.trucks.length; j++) for (const k of [0.25, 0.5, 0.75]) {
-        const gap = bodyGapBetween(p, s, i, j, k);
-        assert.ok(gap > 0, `${name}: ${s.trucks[i].id}/${s.trucks[j].id} touch between ${p.time} and ${s.time} (${gap.toFixed(2)} m)`);
+      assertHandover(p, s);
+      const worst = closestBetween(p, s);
+      assert.ok(worst.gap > 0, `${name}: ${worst.ids} touch at ${worst.at.toFixed(1)} s (${worst.gap.toFixed(2)} m)`);
+    }
+  }
+});
+
+test('QA round 3: the exact ten-truck, shortest-road, 50 km/h scenario never brings drawn trucks together', () => {
+  // Independent QA of 0434f38: at 2,739.8 s returning T-06, turning off the cut onto West face access at 45 km/h, was
+  // drawn cutting across T-02 waiting at that road's stop line. The exact scenario file, imported and run in full.
+  const imported = parseScenario(readFileSync(new URL('./fixtures/collision-0434f38.scenario.json', import.meta.url), 'utf8'));
+  let s = createRun(imported), passes = 0;
+  const z = zones(imported.roads)['pit-junction'], span = turnSpan('pit-junction', 'narrow-cut', 'west-access', imported.roads);
+  const westLength = imported.roads['west-access'].length, cutLength = imported.roads['narrow-cut'].length;
+  while (s.status === 'running') {
+    const p = s;
+    s = step(s);
+    assertInvariants(s);
+    assertHandover(p, s);
+    const worst = closestBetween(p, s, p.time === 2739 ? 0.01 : 0.05);
+    assert.ok(worst.gap > 0, `${worst.ids} touch at ${worst.at.toFixed(2)} s (${worst.gap.toFixed(2)} m)`);
+    // The situation QA found: a truck turning off the cut onto West face access, another waiting at its stop line.
+    const turning = s.trucks.some((t) => { const leg = t.route?.[t.leg]; return !!leg && ((leg.seg === 'narrow-cut' && leg.dir === -1 && t.route![t.leg + 1]?.seg === 'west-access' && t.offset > cutLength - span) || (leg.seg === 'west-access' && leg.dir === -1 && t.route![t.leg - 1]?.seg === 'narrow-cut' && t.offset < span)); });
+    const waiting = s.trucks.some((t) => { const leg = t.route?.[t.leg]; return !!leg && leg.seg === 'west-access' && leg.dir === 1 && Math.abs(t.offset - (westLength - z['west-access']!)) < 1e-6 && t.speed === 0; });
+    if (turning && waiting) passes += 1;
+  }
+  assert.ok(passes > 0, 'the run includes trucks turning off the cut past a truck waiting on West face access');
+  assert.equal(s.status, 'deadline');
+  const balance = materialBalance(s);
+  assert.ok(Math.abs(balance.accounted - balance.start) < 1e-6);
+});
+
+test('every turn through every junction clears trucks at and beyond its stop lines, and every stand, at any road length', () => {
+  const imported = parseScenario(readFileSync(new URL('./fixtures/collision-0434f38.scenario.json', import.meta.url), 'utf8'));
+  const stands = [bayStand('crusher', 0), bayStand('waste', 0), bayStand('waste', 1), serviceSlot(0), serviceSlot(1), ...Array.from({ length: 10 }, (_, i) => readySlot(i))].map((st) => outline(st));
+  for (const [which, roads] of [['shortest', roadLengths(([min]) => min)], ['default', defaultConfig.roads], ['longest', roadLengths(([, max]) => max)], ['QA scenario', imported.roads]] as const) {
+    const z = zones(roads);
+    for (const node of Object.keys(nodes) as NodeId[]) {
+      const ends = roadsAt[node];
+      if (ends.length < 2) continue;
+      // Trucks in either lane of every road here, from its stop line out, pitched by their road.
+      const waiting = ends.flatMap((seg) => {
+        const into = segmentById[seg].to === node ? 1 : -1;
+        return Array.from({ length: 31 }, (_, i) => z[node][seg]! + i).flatMap((d) => [true, false].map((inbound) => {
+          const grade = legGrade({ seg, dir: (inbound ? into : -into) as 1 | -1 }, roads[seg].length);
+          return { where: `${seg} ${d} m ${inbound ? 'in' : 'out'}`, o: outline(lanePose(seg, roads[seg].length, node, d, inbound), 1, 0, Math.atan(grade / 100)) };
+        }));
+      });
+      for (const from of ends) for (const to of ends) if (from !== to) {
+        const span = turnSpan(node, from, to, roads);
+        assert.ok(span >= TURN && z[node][from]! > span && z[node][to]! > span, `the ${from} → ${to} turn starts inside the ${node} zone (${which})`);
+        if (which !== 'longest') assert.ok(turnRadius(node, from, to, roads) >= 4, `${from} → ${to} at ${node} bends no tighter than 4 m (${which})`);
+        for (let u = 0; u <= 2 * span + 1e-9; u += 0.25) {
+          const pose = turnPose(node, from, to, roads, u), body = outline(pose, 1, 0, Math.atan(pose.grade / 100));
+          for (const w of waiting) assert.ok(gapBetween(body, w.o) >= CLEARANCE, `${from} → ${to} at ${node}, ${u} m in, reaches a truck on ${w.where} (${which})`);
+          for (const st of stands) assert.ok(gapBetween(body, st) >= CLEARANCE, `${from} → ${to} at ${node} reaches a stand (${which})`);
+        }
+      }
+    }
+  }
+});
+
+test('a truck is drawn on one continuous path through every junction turn', () => {
+  const template = createRun(defaultConfig).trucks[0];
+  for (const roads of [roadLengths(([min]) => min), defaultConfig.roads, roadLengths(([, max]) => max)]) {
+    const c = config({ roads });
+    for (const node of Object.keys(nodes) as NodeId[]) for (const from of roadsAt[node]) for (const to of roadsAt[node]) {
+      if (from === to || roadsAt[node].length < 2) continue;
+      const route = [{ seg: from, dir: segmentById[from].to === node ? 1 : -1 }, { seg: to, dir: segmentById[to].from === node ? 1 : -1 }] as SimTruck['route'];
+      const span = turnSpan(node, from, to, roads), length = roads[from].length;
+      const truck = (leg: number, offset: number): SimTruck => ({ ...template, route, leg, offset, node, destination: 'crusher', bay: null, phase: 'returning' });
+      const path = [
+        ...Array.from({ length: Math.round((span + 4) * 4) + 1 }, (_, i) => truck(0, length - span - 4 + i / 4)),
+        ...Array.from({ length: Math.round((span + 4) * 4) + 1 }, (_, i) => truck(1, i / 4)),
+      ].map((t) => truckPose(t, c));
+      for (let i = 1; i < path.length; i++) {
+        const step = Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+        const turn = Math.abs(((path[i].heading - path[i - 1].heading) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+        assert.ok(step <= 0.3 && turn <= 0.3, `${from} → ${to} at ${node}: ${step.toFixed(2)} m and ${turn.toFixed(2)} rad in a quarter metre`);
       }
     }
   }
@@ -608,9 +712,10 @@ test('the layout keeps stands, entrances, and manoeuvres clear of each other and
   }
 });
 
-test('junction zones follow the road geometry: compact by default, longer where lengthened roads leave side by side', () => {
+test('junction zones follow the road geometry: compact by default, longer for sharp turns and where lengthened roads leave side by side', () => {
   const z = zones(defaultConfig.roads);
-  for (const node of ['pit-junction', 'cut-top', 'south-bend'] as const) for (const d of Object.values(z[node])) assert.ok(d! >= 20 && d! <= 30, `${node} zone ${d} m`);
+  for (const node of ['pit-junction', 'cut-top', 'south-bend'] as const) for (const d of Object.values(z[node])) assert.ok(d! >= 20 && d! <= 36, `${node} zone ${d} m`);
+  assert.ok(z['pit-junction']['narrow-cut']! > z['pit-junction']['west-access']!, 'the sharp turn between the cut and North pit access needs more room');
   const lengthened = config({ roads: withRoads({ 'north-access': { length: 440 }, 'narrow-cut': { length: 460 } }) });
   const long = zones(lengthened.roads)['pit-junction'];
   assert.ok(long['north-access']! > 60 && long['narrow-cut']! > 60, 'the two roads run side by side out of the junction');
@@ -619,21 +724,34 @@ test('junction zones follow the road geometry: compact by default, longer where 
   assert.ok(s.crusher.processed > 0);
 });
 
-test('the truck body used for clearance matches the drawn truck', async () => {
+test('the clearance body contains the drawn truck at every grade, body angle, and wheel turn, and fits it closely', async () => {
   const THREE = await import('three');
   const { BED_PIVOT, buildTruck, WHEEL_RADIUS, WHEELS } = await import('../scene/truckGeometry.ts');
   const parts = buildTruck();
-  const box = new THREE.Box3(), add = (g: InstanceType<typeof THREE.BufferGeometry>, m: InstanceType<typeof THREE.Matrix4>) => { const c = g.clone().applyMatrix4(m); c.computeBoundingBox(); box.union(c.boundingBox!); };
-  const bedAt = (tilt: number) => new THREE.Matrix4().makeTranslation(BED_PIVOT.x, BED_PIVOT.y, BED_PIVOT.z).multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), -tilt));
-  add(parts.body, new THREE.Matrix4()); add(parts.lights, new THREE.Matrix4()); add(parts.bed, bedAt(0));
-  for (const [x, zz] of WHEELS) add(parts.wheel, new THREE.Matrix4().makeTranslation(x, WHEEL_RADIUS, zz));
-  const near = (a: number, b: number) => a >= b - 1e-3 && a - b < 0.05;
-  assert.ok(near(TRUCK_BODY.half, Math.max(-box.min.x, box.max.x)), `half width ${box.max.x}`);
-  assert.ok(near(TRUCK_BODY.front, box.max.z), `front ${box.max.z}`);
-  assert.ok(near(TRUCK_BODY.rear, -box.min.z), `rear ${box.min.z}`);
-  const tipped = new THREE.Box3();
-  for (let tilt = 0; tilt <= MAX_TILT + 1e-9; tilt += 0.02) { const c = parts.bed.clone().applyMatrix4(bedAt(tilt)); c.computeBoundingBox(); tipped.union(c.boundingBox!); }
-  assert.ok(near(TRUCK_BODY.tippedRear, -tipped.min.z), `raised body reaches ${tipped.min.z}`);
+  const points = (g: InstanceType<typeof THREE.BufferGeometry>) => { const p = g.getAttribute('position') as InstanceType<typeof THREE.BufferAttribute>; return Array.from({ length: p.count }, (_, i) => new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i))); };
+  const [chassis, lights, wheel, bed, load] = [parts.body, parts.lights, parts.wheel, parts.bed, parts.load].map(points);
+  const x = new THREE.Vector3(1, 0, 0), v = new THREE.Vector3();
+  // As Fleet draws it at the origin facing +z: pitched by the grade, the body raised about its hinge, the wheels turned.
+  const steepest = Math.max(...segments.map((seg) => Math.atan(Math.abs(segmentRise(seg.id)) / lengthLimits(seg)[0])));
+  for (const pitch of [-steepest, -steepest / 2, 0, steepest / 2, steepest]) {
+    const base = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-pitch, 0, 0, 'YXZ'));
+    let front = -Infinity, rear = -Infinity, half = 0;
+    const extend = (ps: InstanceType<typeof THREE.Vector3>[], m: InstanceType<typeof THREE.Matrix4>) => { for (const p of ps) { v.copy(p).applyMatrix4(m); front = Math.max(front, v.z); rear = Math.max(rear, -v.z); half = Math.max(half, Math.abs(v.x)); } };
+    extend([...chassis, ...lights], base);
+    for (let spin = 0; spin < Math.PI * 2; spin += Math.PI / 12) for (const [wx, wz] of WHEELS) extend(wheel, base.clone().multiply(new THREE.Matrix4().makeRotationAxis(x, spin).setPosition(wx, WHEEL_RADIUS, wz)));
+    const fixed = { front, rear, half };
+    for (let tilt = 0; tilt <= MAX_TILT + 1e-9; tilt += 0.04) {
+      ({ front, rear, half } = fixed);
+      const raised = base.clone().multiply(new THREE.Matrix4().makeTranslation(BED_PIVOT.x, BED_PIVOT.y, BED_PIVOT.z)).multiply(new THREE.Matrix4().makeRotationAxis(x, -tilt));
+      extend(bed, raised);
+      for (const fill of [0.05, 1]) extend(load, raised.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, 0.25, 3.85), new THREE.Quaternion(), new THREE.Vector3(1, fill, 1))));
+      const r = reach(tilt, pitch), where = `pitch ${pitch.toFixed(3)}, body ${tilt.toFixed(2)} rad`;
+      assert.ok(front <= r.front && rear <= r.rear && half <= TRUCK_BODY.half + 1e-6, `drawn truck ${front.toFixed(3)} ahead, ${rear.toFixed(3)} behind, ${half.toFixed(3)} across exceeds the body at ${where}`);
+      assert.ok(r.front - front < 0.01 && r.rear - rear < 0.01, `body is within a centimetre of the drawn truck at ${where}`);
+    }
+  }
+  // Level, body down: the dimensions the assumptions catalog quotes.
+  assert.ok(Math.abs(TRUCK_BODY.front - 6.25) < 0.01 && Math.abs(TRUCK_BODY.rear - 4.8) < 0.01);
   Object.values(parts).forEach((g) => g.dispose());
 });
 

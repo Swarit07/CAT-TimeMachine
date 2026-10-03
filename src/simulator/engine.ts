@@ -2,7 +2,7 @@ import { ACCEL, GRADING, gradingSeconds, loadPlan, SOFT_SPOT, speedCap, surfaces
 import type { RoadCondition, SpeedCap, TruckModel } from './equipment.ts';
 import { diffConfig, duration, emptyQueues, emptyTime, EVENT_LIMITS, rainAt, requiresRestart, shiftSeconds, simClock, validateConfig } from './model.ts';
 import type { LoaderState, Material, RoadState, SimConfig, SimEvent, SimState, SimTruck, TruckPhase, TruckTime, WaitReason } from './model.ts';
-import { accessRoad, bayStand, findRoute, isServicePoint, isStandArea, LANE, legGrade, loaderIds, nodes, outline, pointOnLeg, readySlot, SERVICE_BAYS, segmentById, segments, STAND_BLEND, tipPoints, zones } from './site.ts';
+import { accessRoad, bayStand, findRoute, isServicePoint, isStandArea, LANE, legGrade, loaderIds, nodes, outline, pointOnLeg, readySlot, SERVICE_BAYS, segmentById, segments, STAND_BLEND, tipPoints, turnPose, turnSpan, zones } from './site.ts';
 import type { EdgeCost, Leg, LoaderId, NodeId, SegmentId, ServicePoint, Stand, StandArea } from './site.ts';
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
@@ -208,8 +208,10 @@ const manoeuvre = (a: Stand, b: Stand, via: { x: number; z: number }, k: number)
 
 /**
  * Where a truck physically is, shared by the scene and the tests. On a two-way road it keeps to the right-hand
- * lane; the single-lane cut is driven down the middle. Off the road it stands in a bay or its place on the ready
- * line, and over the last (or first) STAND_BLEND metres of the road it moves between the lane and that stand.
+ * lane; the single-lane cut is driven down the middle. Through a junction it follows the turn from its lane on one
+ * road into its lane on the next, over the metres either side of the node its turn needs (`turnPose`), on the route it
+ * committed to at the stop line. Off the road it stands in a bay or its place on the ready line, and over the last
+ * (or first) STAND_BLEND metres of the road it moves between the lane and that stand.
  */
 export function truckPose(truck: SimTruck, config: SimConfig) {
   const leg = truck.route?.[truck.leg];
@@ -227,6 +229,10 @@ export function truckPose(truck: SimTruck, config: SimConfig) {
     const k = truck.offset / STAND_BLEND[start];
     return { ...manoeuvre(standAt(truck, config, start), road, nodes[start], k), grade: p.grade * clamp(k, 0, 1) };
   }
+  const next = truck.route![truck.leg + 1], previous = truck.leg > 0 ? truck.route![truck.leg - 1] : undefined;
+  const into = next ? turnSpan(end, leg.seg, next.seg, config.roads) : 0, out = previous ? turnSpan(start, previous.seg, leg.seg, config.roads) : 0;
+  if (next && truck.offset > length - into) return { ...turnPose(end, leg.seg, next.seg, config.roads, truck.offset - (length - into)), y: p.y };
+  if (previous && truck.offset < out) return { ...turnPose(start, previous.seg, leg.seg, config.roads, out + truck.offset), y: p.y };
   return { ...road, grade: p.grade };
 }
 
@@ -259,8 +265,41 @@ export function drawnPose(t: SimTruck, state: SimState) {
   return { x, y, z, heading, pitch: Math.atan(pose.grade / 100), tilt, fill };
 }
 
-/** The ground outline of a truck as drawn, with the raised body reaching further back while it tips. */
-export const drawnOutline = (t: SimTruck, pose: { x: number; z: number; heading: number; tilt: number }) => outline(pose, modelOf(t).drawScale, pose.tilt / MAX_TILT);
+/** The ground outline of a truck as drawn: pitched by the grade, and with a raised body reaching further back. */
+export const drawnOutline = (t: SimTruck, pose: { x: number; z: number; heading: number; tilt: number; pitch: number }) => outline(pose, modelOf(t).drawScale, pose.tilt, pose.pitch);
+
+const sameLeg = (a: Leg | undefined, b: Leg | undefined) => !!a && !!b && a.seg === b.seg && a.dir === b.dir;
+const angleLerp = (a: number, b: number, k: number) => a + (((b - a) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI) * k;
+
+/**
+ * Where the scene draws a truck `k` (0 to 1) of the way from one second (`a`, in `from`) to the next (`b`, in `to`).
+ * A truck driving its route is drawn along it, through any junction turn and stand manoeuvre, so between seconds it
+ * is exactly where the engine's path puts it, at any speed. Otherwise (standing, loading, tipping, or a change of
+ * trip) the two poses are blended, and a jump further than a second of travel snaps.
+ */
+export function drawnPoseBetween(a: SimTruck, from: SimState, b: SimTruck, to: SimState, k: number) {
+  const pb = drawnPose(b, to);
+  if (a === b || k >= 1) return pb;
+  const w = Math.max(0, k), route = b.route;
+  if (route?.[b.leg] && a.route?.[a.leg] && (b.leg === a.leg || b.leg === a.leg + 1) && sameLeg(a.route[a.leg], route[a.leg])) {
+    const first = to.config.roads[route[a.leg].seg].length;
+    const travelled = b.leg === a.leg ? b.offset - a.offset : first - a.offset + b.offset;
+    if (travelled > 1e-9 && travelled < 40) {
+      const d = a.offset + travelled * w;
+      return drawnPose(d <= first ? { ...b, leg: a.leg, offset: d, node: a.node } : { ...b, offset: d - first }, to);
+    }
+  }
+  // Pulling into its place on the ready line, where the route ends with the trip: along the rest of the last leg.
+  const last = a.route?.[a.leg];
+  if (last && !route && b.node === legEnd(last)) {
+    const travelled = to.config.roads[last.seg].length - a.offset;
+    if (travelled > 1e-9 && travelled < 40) return drawnPose({ ...a, offset: a.offset + travelled * w }, to);
+  }
+  const pa = drawnPose(a, from);
+  const m = Math.hypot(pb.x - pa.x, pb.z - pa.z) < 40 ? w : 1;
+  const mix = (x: number, y: number) => x + (y - x) * m;
+  return { x: mix(pa.x, pb.x), y: mix(pa.y, pb.y), z: mix(pa.z, pb.z), heading: angleLerp(pa.heading, pb.heading, m), pitch: mix(pa.pitch, pb.pitch), tilt: mix(pa.tilt, pb.tilt), fill: mix(pa.fill, pb.fill) };
+}
 
 /** The wettest road right now. */
 export function wettest(state: SimState) {
@@ -359,7 +398,10 @@ export function step(input: SimState): SimState {
     if (legEnd(leg) === node && o.offset > stopLine(leg) + 1e-6) return true;
     return legStart(leg) === node && o.offset < zone[node][leg.seg]! - 1e-6;
   };
-  const zoneFree = (node: NodeId, self: SimTruck) => !trucks.some((o) => o !== self && inZone(o, node));
+  // A truck that was in a zone when this second began is drawn there for part of it, so its zone is not free to
+  // anyone else until the next second, whenever it leaves during this one.
+  const startedIn = new Map((Object.keys(nodes) as NodeId[]).map((node) => [node, new Set(input.trucks.filter((o) => inZone(o, node)).map((o) => o.id))]));
+  const zoneFree = (node: NodeId, self: SimTruck) => !trucks.some((o) => o !== self && (inZone(o, node) || startedIn.get(node)!.has(o.id)));
   const atStopLine = (o: SimTruck, node: NodeId) => { const leg = o.route?.[o.leg]; return !!leg && legEnd(leg) === node && Math.abs(o.offset - stopLine(leg)) < 1e-6; };
   /** Past its stop line and so committed to the road after it: the route it holds is the one it committed to there. */
   const committedTo = (t: SimTruck, node: NodeId) => {

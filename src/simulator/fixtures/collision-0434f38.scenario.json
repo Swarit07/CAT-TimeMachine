@@ -1,0 +1,192 @@
+{
+  "version": 3,
+  "kind": "cat-track-quarry-scenario",
+  "config": {
+    "name": "Ridgeway Quarry · day shift",
+    "seed": 42,
+    "startHour": 7,
+    "shiftHours": 4,
+    "target": 20000,
+    "oreDensity": 1.65,
+    "wasteDensity": 1.35,
+    "crusherRate": 2000,
+    "bufferCapacity": 150,
+    "tipSpot": 5,
+    "routing": "shortest",
+    "reassign": true,
+    "trucks": [
+      {
+        "id": "T-01",
+        "model": "745",
+        "face": "north",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-02",
+        "model": "745",
+        "face": "west",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-03",
+        "model": "745",
+        "face": "north",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-04",
+        "model": "745",
+        "face": "west",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-05",
+        "model": "745",
+        "face": "north",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-06",
+        "model": "745",
+        "face": "west",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-07",
+        "model": "745",
+        "face": "north",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-08",
+        "model": "745",
+        "face": "west",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-09",
+        "model": "745",
+        "face": "north",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      },
+      {
+        "id": "T-10",
+        "model": "745",
+        "face": "west",
+        "availableFrom": 0,
+        "serviceAt": null,
+        "serviceMinutes": 45
+      }
+    ],
+    "faces": {
+      "north": {
+        "ore": 20000,
+        "waste": 0,
+        "bucket": 12,
+        "fill": 110,
+        "passSeconds": 15,
+        "spotSeconds": 10
+      },
+      "west": {
+        "ore": 20000,
+        "waste": 450,
+        "bucket": 12,
+        "fill": 110,
+        "passSeconds": 15,
+        "spotSeconds": 10
+      }
+    },
+    "rain": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "weather": "No rain",
+    "issue": null,
+    "roads": {
+      "north-access": {
+        "length": 320,
+        "open": true,
+        "surface": "gravel",
+        "speed": 50,
+        "drainage": 50,
+        "condition": 20
+      },
+      "west-access": {
+        "length": 360,
+        "open": true,
+        "surface": "gravel",
+        "speed": 50,
+        "drainage": 50,
+        "condition": 20
+      },
+      "ready-line": {
+        "length": 170,
+        "open": true,
+        "surface": "gravel",
+        "speed": 50,
+        "drainage": 60,
+        "condition": 15
+      },
+      "narrow-cut": {
+        "length": 380,
+        "open": true,
+        "surface": "clay",
+        "speed": 50,
+        "drainage": 30,
+        "condition": 25
+      },
+      "crusher-approach": {
+        "length": 330,
+        "open": true,
+        "surface": "rock",
+        "speed": 50,
+        "drainage": 80,
+        "condition": 15
+      },
+      "ring-south": {
+        "length": 430,
+        "open": true,
+        "surface": "rock",
+        "speed": 50,
+        "drainage": 70,
+        "condition": 20
+      },
+      "ring-east": {
+        "length": 480,
+        "open": true,
+        "surface": "rock",
+        "speed": 50,
+        "drainage": 70,
+        "condition": 20
+      },
+      "waste-haul": {
+        "length": 310,
+        "open": true,
+        "surface": "clay",
+        "speed": 50,
+        "drainage": 40,
+        "condition": 30
+      }
+    }
+  }
+}
