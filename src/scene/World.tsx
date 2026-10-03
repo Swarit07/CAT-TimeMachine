@@ -160,8 +160,11 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
       if (index >= 0) {
         const p = fleetPose(motion, index);
         const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+        // In the narrow cut the rock walls and ridge rise close beside the road: look down from straight behind and above them.
+        const truck = motion.to.trucks[index], inCut = truck.route?.[truck.leg]?.seg === 'narrow-cut';
+        const back = inCut ? 22 : 30, side = inCut ? 0 : 14, up = inCut ? 38 : 19;
         lookAhead.target.set(p.x + fx * 6, p.y + 3, p.z + fz * 6);
-        lookAhead.position.set(p.x - fx * 30 + fz * 14, p.y + 19, p.z - fz * 30 - fx * 14);
+        lookAhead.position.set(p.x - fx * back + fz * side, p.y + up, p.z - fz * back - fx * side);
         const k = reducedMotion ? 1 : 1 - Math.exp(-delta * 3.2);
         camera.position.lerp(lookAhead.position, k);
         controls.target.lerp(lookAhead.target, reducedMotion ? 1 : 1 - Math.exp(-delta * 5));

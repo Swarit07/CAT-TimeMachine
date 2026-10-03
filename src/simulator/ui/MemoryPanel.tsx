@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, BookmarkPlus, Check, ClipboardList, Copy, History, Info, Lightbulb, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, BookmarkPlus, Check, ClipboardList, Copy, FileText, History, Info, Lightbulb, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
 import { metrics } from '../engine';
 import { decisionsLine, recall } from '../episodes';
+import { EXAMPLE_LOG, LOG_PROMPT, parseShiftLog } from '../shiftlog';
 import { duration, ENGINE_VERSION, rainTotal, routingLabels, simClock } from '../model';
 import type { SimConfig, SimState } from '../model';
 import { stateAt } from '../recording';
@@ -42,6 +43,24 @@ function RunName({ run, onRename }: { run: StoredRun; onRename: (id: string, nam
   return <form className="rename" onSubmit={(e) => { e.preventDefault(); done(); }}>
     <input autoFocus value={name} maxLength={70} aria-label="Memory name" onChange={(e) => setName(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Escape') { setName(run.name); setEditing(false); } }} />
   </form>;
+}
+
+/** Rebuild a shift from a pasted log of what happened, for example one written by a work-memory assistant. */
+function FromNotes({ onReconstruct }: { onReconstruct: (text: string) => void }) {
+  const [text, setText] = useState('');
+  const [copied, setCopied] = useState(false);
+  const parsed = useMemo(() => text.trim() ? parseShiftLog(text) : null, [text]);
+  return <details className="from-notes">
+    <summary><FileText size={14} />Reconstruct a shift from notes <span className="pill">Littlebird</span></summary>
+    <p className="fineprint">Ask a work-memory assistant such as Littlebird, which already holds the day’s meetings, radio notes, and messages, to list what happened with the prompt below. Paste its answer here: Cat Track reads only the pasted text, rebuilds the shift with the model, and keeps it as a replayable memory. It never connects to Littlebird or any account.</p>
+    <div className="notes-actions">
+      <button className="btn small quiet" onClick={() => { navigator.clipboard?.writeText(LOG_PROMPT).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600); }, () => setCopied(false)); }}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? 'Prompt copied' : 'Copy the prompt'}</button>
+      <button className="btn small quiet" onClick={() => setText(EXAMPLE_LOG)}>Use an example log</button>
+    </div>
+    <textarea className="text-input notes-input" rows={7} value={text} maxLength={6000} placeholder={'8:00 AM rain 5 mm/hr\n8:30 AM routing changed to fastest\n9:30 AM soft spot on narrow cut\n9:40 AM grader sent to narrow cut\nnote: …'} onChange={(e) => setText(e.target.value)} aria-label="Shift log" />
+    {parsed && <ul className="notes-preview">{parsed.lines.slice(0, 14).map((l, i) => <li key={i} className={l.ok ? 'ok' : 'skip'}><span>{l.line}</span><small>{l.became}</small></li>)}</ul>}
+    {parsed && <button className="btn primary small" disabled={!parsed.events} onClick={() => { onReconstruct(text); setText(''); }}><Play size={13} />Reconstruct this shift ({parsed.events} event{parsed.events === 1 ? '' : 's'})</button>}
+  </details>;
 }
 
 function Comparison({ frame, baseline, onClear }: { frame: SimState; baseline: SavedRun; onClear: () => void }) {
@@ -97,9 +116,10 @@ interface Props {
   onExamples: () => void;
   onHandoff: () => void;
   onRecallSeen: () => void;
+  onReconstruct: (text: string) => void;
 }
 
-export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRemoveLegacy, onRename, onBaseline, onUseConditions, onExamples, onHandoff, onRecallSeen }: Props) {
+export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRemoveLegacy, onRename, onBaseline, onUseConditions, onExamples, onHandoff, onRecallSeen, onReconstruct }: Props) {
   const linked = stored.find((r) => r.id === linkedId);
   const [name, setName] = useState(linked?.name ?? live.config.name);
   useEffect(() => setName(linked?.name ?? live.config.name), [linked?.name, live.config.name]);
@@ -163,6 +183,8 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
       </ol>
       <p className="fineprint">Matched on five visible rules: weather (both dry, or rain within 5 mm), road problem, narrow cut open or closed, fleet within one truck, and the same job. Equally similar shifts are listed by how much of their target they processed. Each outcome happened under that shift’s own decisions; it is a record, not a prediction for this one.</p>
     </section>}
+
+    <FromNotes onReconstruct={onReconstruct} />
 
     <div className="group-title"><span>Saved memories</span><span className="count">{stored.length} of {MAX_RUNS}</span></div>
     {stored.length === 0 && <div className="empty">

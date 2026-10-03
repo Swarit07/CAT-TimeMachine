@@ -4,6 +4,7 @@ import { Activity, AlertTriangle, BookOpen, CircleHelp, ClipboardList, GitBranch
 import { World } from '../scene/World';
 import type { SceneStats, ViewName } from '../scene/World';
 import { decisionsLine, exampleHistory, handoffText, recall } from './episodes';
+import { logTitle, parseShiftLog, reconstructShift } from './shiftlog';
 import { duration, requiresRestart, simClock } from './model';
 import type { SimConfig } from './model';
 import type { LegacyRun, StoredRun } from './storage';
@@ -174,6 +175,12 @@ export default function SimulationApp() {
   const loadExamples = useCallback(() => {
     sim.addMemories(exampleHistory(), 'Added an example site history: the morning storm run three ways, each with a note. Example memories are simulated, like every run here.');
   }, [sim]);
+
+  const reconstruct = useCallback((text: string) => {
+    const { run, skipped } = reconstructShift(parseShiftLog(text), logTitle(text));
+    sim.addMemories([run], `Reconstructed “${run.name}” from the pasted log: ${Math.round(run.summary.processed / run.summary.target * 100)}% of target in the model.${skipped.length ? ` Left out: ${skipped.join(' ')}` : ''}`);
+    setTimeout(() => notify('The reconstructed shift is in memory. Replay it, compare with it, or branch from it.', 'info', { label: 'Replay it', onSelect: () => sim.openMemory(run.id) }), 400);
+  }, [sim, notify]);
 
   const showHandoff = useCallback(() => {
     setHandedOff(true);
@@ -353,7 +360,7 @@ export default function SimulationApp() {
         {tab === 'machines' && <MachinesPanel frame={frame} events={sim.events} mode={mode} selected={selected} follow={follow} onSelect={select} onFollow={setFollow} onNote={sim.note} onSeek={sim.seek} onGrade={sim.grade} onAssumptions={showAssumptions} />}
         {tab === 'memory' && <MemoryPanel stored={sim.stored} legacy={sim.legacy} onRemoveLegacy={requestRemoveLegacy} live={live} frame={frame} mode={mode} memory={sim.memory} unsaved={sim.unsaved} linkedId={sim.linkedId}
           baseline={sim.baseline} baselineId={sim.baselineId} onSave={sim.save} onOpen={sim.openMemory} onClose={sim.returnLive} onRemove={requestRemove}
-          onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} onExamples={loadExamples} onHandoff={showHandoff} onRecallSeen={markRecallSeen} />}
+          onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} onExamples={loadExamples} onHandoff={showHandoff} onRecallSeen={markRecallSeen} onReconstruct={reconstruct} />}
       </div>
     </aside>
     <div className="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
