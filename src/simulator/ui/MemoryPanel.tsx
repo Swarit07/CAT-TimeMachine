@@ -96,9 +96,10 @@ interface Props {
   onUseConditions: (config: SimConfig, name: string) => void;
   onExamples: () => void;
   onHandoff: () => void;
+  onRecallSeen: () => void;
 }
 
-export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRemoveLegacy, onRename, onBaseline, onUseConditions, onExamples, onHandoff }: Props) {
+export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRemoveLegacy, onRename, onBaseline, onUseConditions, onExamples, onHandoff, onRecallSeen }: Props) {
   const linked = stored.find((r) => r.id === linkedId);
   const [name, setName] = useState(linked?.name ?? live.config.name);
   useEffect(() => setName(linked?.name ?? live.config.name), [linked?.name, live.config.name]);
@@ -115,6 +116,7 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
   }, [stored, live.config]);
   const recalled = useMemo(() => recall(live.config, stored, linkedId), [live.config, stored, linkedId]);
   const hasExamples = stored.some((r) => r.id.startsWith('example-'));
+  useEffect(() => { if (recalled.length) onRecallSeen(); }, [recalled.length, onRecallSeen]);
 
   return <div className="panel-body memory">
     <header className="panel-intro">

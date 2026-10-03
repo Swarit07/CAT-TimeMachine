@@ -166,11 +166,15 @@ export default function SimulationApp() {
     notify(`Loaded the starting conditions from “${name}”. Review them, then apply or start a new run.`, 'info');
   }, [mode, sim, openTab, notify]);
 
+  const [recallSeen, setRecallSeen] = useState(false);
+  const [handedOff, setHandedOff] = useState(false);
+  const markRecallSeen = useCallback(() => setRecallSeen(true), []);
   const loadExamples = useCallback(() => {
     sim.addMemories(exampleHistory(), 'Added an example site history: the morning storm run three ways, each with a note. Example memories are simulated, like every run here.');
   }, [sim]);
 
   const showHandoff = useCallback(() => {
+    setHandedOff(true);
     const text = handoffText(live.config.name, live, sim.liveStart());
     const download = () => {
       const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
@@ -243,20 +247,20 @@ export default function SimulationApp() {
 
   const edge = mode === 'memory' && sim.memory ? sim.memory.recording.end.time : live.time;
   // The demo path counts what the user did; the example site history does not tick its steps.
-  const steps = useMemo(() => guideSteps({ live, everPlayed: sim.everPlayed, stored: sim.stored.filter((r) => !r.id.startsWith('example-')), baselineId: sim.baselineId }), [live, sim.everPlayed, sim.stored, sim.baselineId]);
+  const steps = useMemo(() => guideSteps({ live, everPlayed: sim.everPlayed, stored: sim.stored.filter((r) => !r.id.startsWith('example-')), baselineId: sim.baselineId, recallSeen, handedOff }), [live, sim.everPlayed, sim.stored, sim.baselineId, recallSeen, handedOff]);
 
   const guideAction = useCallback((id: string) => {
     if (id === 'run') { if (!sim.playing) sim.togglePlay(); return; }
-    if (id === 'save' || id === 'compare') { openTab('memory'); return; }
+    if (id === 'save' || id === 'compare' || id === 'recall') { openTab('memory'); return; }
     if (id === 'note') { openTab('machines'); setTimeout(() => document.getElementById('observation')?.focus(), 60); return; }
-    if (id === 'treat') { showRoads(); return; }
+    if (id === 'handoff') { showHandoff(); return; }
     openTab('conditions');
     setTimeout(() => {
       const target = document.getElementById('fleet-section');
       target?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
       if (target) { target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1400); (target.querySelector('button') ?? target).focus({ preventScroll: true }); }
     }, 80);
-  }, [sim, openTab, reducedMotion, showRoads]);
+  }, [sim, openTab, reducedMotion, showHandoff]);
 
   // Keyboard shortcuts never fire while typing or while a dialog is open.
   useEffect(() => {
@@ -316,7 +320,8 @@ export default function SimulationApp() {
       {!welcome && prefs.guide && <Guide steps={steps} onAction={guideAction} onClose={() => updatePrefs({ guide: false })} />}
       {!welcome && prefs.hint && <div className="hint-chip" onPointerDown={() => updatePrefs({ hint: false })}>Drag to orbit · Scroll to zoom · Click a truck<button className="icon-btn" aria-label="Dismiss tip" onClick={() => updatePrefs({ hint: false })}><X size={13} /></button></div>}
       {welcome && <Welcome
-        onStart={(config) => {
+        onStart={(config, examples) => {
+          if (examples && !sim.stored.some((r) => r.id.startsWith('example-'))) loadExamples();
           // Reopened over a run with unsaved history: the usual save-or-discard choice, never a silent replacement.
           if (sim.unsaved) { dismissWelcome(); requestNewRun(config); return; }
           dismissWelcome(); setDraftState(config); sim.startNew(config); sim.setSpeed(10); setTimeout(() => sim.togglePlay(), 0);
@@ -342,7 +347,7 @@ export default function SimulationApp() {
         {tab === 'machines' && <MachinesPanel frame={frame} events={sim.events} mode={mode} selected={selected} follow={follow} onSelect={select} onFollow={setFollow} onNote={sim.note} onSeek={sim.seek} onGrade={sim.grade} onAssumptions={showAssumptions} />}
         {tab === 'memory' && <MemoryPanel stored={sim.stored} legacy={sim.legacy} onRemoveLegacy={requestRemoveLegacy} live={live} frame={frame} mode={mode} memory={sim.memory} unsaved={sim.unsaved} linkedId={sim.linkedId}
           baseline={sim.baseline} baselineId={sim.baselineId} onSave={sim.save} onOpen={sim.openMemory} onClose={sim.returnLive} onRemove={requestRemove}
-          onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} onExamples={loadExamples} onHandoff={showHandoff} />}
+          onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} onExamples={loadExamples} onHandoff={showHandoff} onRecallSeen={markRecallSeen} />}
       </div>
     </aside>
     <div className="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />

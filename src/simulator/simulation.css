@@ -777,3 +777,8 @@ button.sim-badge:hover { background: rgba(243, 178, 63, .14); }
 .recall-line b { display: inline-block; min-width: 62px; margin-right: 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .add-examples { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .handoff { margin: 0; max-height: min(52vh, 460px); overflow: auto; padding: 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); color: var(--text-2); font: 12.5px/1.55 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; }
+.welcome-option { display: flex; gap: 10px; align-items: flex-start; margin-top: 4px; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); cursor: pointer; text-align: left; }
+.welcome-option input { margin-top: 3px; accent-color: var(--amber); width: 16px; height: 16px; flex: none; }
+.welcome-option span { display: grid; gap: 2px; }
+.welcome-option strong { font-size: 13.5px; }
+.welcome-option small { font-size: 12.5px; color: var(--muted); }
