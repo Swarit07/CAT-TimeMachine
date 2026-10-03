@@ -431,6 +431,7 @@
 .compare-note { color: var(--muted); font-size: 12.5px; margin: 4px 0 10px !important; }
 .compare table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
 .compare th, .compare td { padding: 7px 4px; text-align: right; border-top: 1px solid var(--line); }
+.compare td { white-space: nowrap; }
 .compare thead th { border-top: 0; font-size: 11.5px; color: var(--faint); font-weight: 600; }
 .compare tbody th { text-align: left; font-weight: 500; color: var(--text-2); }
 .compare td.up { color: var(--green); font-weight: 600; }
@@ -782,3 +783,11 @@ button.sim-badge:hover { background: rgba(243, 178, 63, .14); }
 .welcome-option span { display: grid; gap: 2px; }
 .welcome-option strong { font-size: 13.5px; }
 .welcome-option small { font-size: 12.5px; color: var(--muted); }
+/* Presentation mode: the scene and job cards only; the simulated-data disclosure stays. */
+.app.is-presenting { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 30px; grid-template-areas: "stage" "footer"; }
+.app.is-presenting > .topbar, .app.is-presenting > .side, .app.is-presenting > .timeline, .app.is-presenting > .drawer-scrim,
+.app.is-presenting .guide, .app.is-presenting .hint-chip, .app.is-presenting .tool-groups, .app.is-presenting .tools-toggle { display: none !important; }
+.present-exit { position: fixed; z-index: 60; top: 14px; left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 99px; border: 1px solid var(--glass-line); background: rgba(22, 20, 18, .82); color: var(--text-2); font-size: 12.5px; backdrop-filter: blur(12px); animation: present-hint 3.2s var(--ease) forwards; }
+.present-exit:hover, .present-exit:focus-visible { animation: none; opacity: 1; }
+@keyframes present-hint { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .present-exit { animation: none; } }
