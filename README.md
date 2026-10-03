@@ -4,9 +4,9 @@ A configurable 3D jobsite simulator with rewindable operational memory, built fo
 
 ## Current state
 
-The local `simulation-lab` branch contains the new simulator: procedural 3D terrain and machinery, generated truck cycles and production, editable operating conditions, telemetry, human notes, recorded history, scenario import/export, and saved-run replay/comparison.
+The `simulation-lab` branch contains the new simulator: procedural 3D terrain and machinery, generated truck cycles and production, editable operating conditions, telemetry, human notes, recorded history, scenario import/export, and saved-run replay/comparison.
 
-This implementation passes 19 model/data tests and a production build. **Browser interaction, visual quality, and GPU performance remain unverified. It has not been pushed or deployed.** The engine is illustrative, not calibrated engineering physics. Automatic similar-event retrieval and AI recommendations are not implemented.
+This implementation passes 19 model/data tests and a production build. **Browser interaction, visual quality, and GPU performance remain unverified. This branch is an unfinished Claude migration checkpoint, not a release or deployment.** The engine is illustrative, not calibrated engineering physics. Automatic similar-event retrieval and AI recommendations are not implemented.
 
 For the complete migration brief and premium design priorities, read [CLAUDE_HANDOFF.md](CLAUDE_HANDOFF.md). Claude Code also has a short entry point in [CLAUDE.md](CLAUDE.md). Mandatory push requirements are in [AGENTS.md](AGENTS.md).
 
@@ -39,6 +39,6 @@ The earlier scripted 2D prototype is preserved at `?view=prototype`, in Git tag 
 
 ## Git and deployment
 
-Remote: [Swarit07/ProductSpaceHackathon](https://github.com/Swarit07/ProductSpaceHackathon). New local work is not necessarily available in a fresh remote clone; see the handoff and inspect current Git status.
+Remote: [Swarit07/ProductSpaceHackathon](https://github.com/Swarit07/ProductSpaceHackathon). Select branch `simulation-lab` for the migration checkpoint. `main` contains the earlier prototype. Inspect current Git status before continuing work.
 
 No deployment exists. A future Vercel deployment is optional: installing its CLI with `npm i -g vercel` enables environment, deployment, and log commands. It is not required for local development or presentation.
