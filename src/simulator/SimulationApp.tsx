@@ -14,7 +14,7 @@ import { duration, requiresRestart, simClock, validateConfig } from './model';
 import type { SimConfig } from './model';
 import type { LegacyRun, StoredRun } from './storage';
 import { useSimulator } from './useSimulator';
-import { AssistantPanel, SiteCard } from './ui/AssistantPanel';
+import { AssistantPanel, SiteBar, SiteCard } from './ui/AssistantPanel';
 import type { ChatMessage } from './ui/AssistantPanel';
 import { AssumptionsBody } from './ui/Assumptions';
 import { ConditionsPanel } from './ui/ConditionsPanel';
@@ -462,8 +462,11 @@ export default function SimulationApp() {
     <main className="stage" aria-label="3D jobsite">
       <World config={frame.config} motionRef={sim.motionRef} selected={selected} onSelect={select} follow={follow && !!selected} onFollowEnd={endFollow}
         labels={prefs.labels} economy={prefs.economy} view={view} reducedMotion={reducedMotion} onStats={onStats} onLowFps={onLowFps} />
-      <Kpis frame={frame} baseline={sim.baseline} />
-      {siteFocus && <SiteCard frame={frame} target={siteFocus} onClose={() => setSiteFocus(null)} />}
+      <div className="stage-top">
+        <Kpis frame={frame} baseline={sim.baseline} />
+        <SiteBar frame={frame} active={siteFocus} onPick={focusOn} onOverview={() => requestView('overview')} />
+        {siteFocus && <SiteCard frame={frame} target={siteFocus} onClose={() => setSiteFocus(null)} />}
+      </div>
       <StageHud frame={frame} mode={mode} liveTime={live.time} memoryName={sim.memory?.name} selected={selected} follow={follow} view={view.name}
         labels={prefs.labels} economy={prefs.economy} showStats={showStats} stats={stats}
         onView={requestView} onLabels={() => updatePrefs({ labels: !prefs.labels })} onEconomy={() => updatePrefs({ economy: !prefs.economy })} onStats={() => setShowStats((v) => !v)}

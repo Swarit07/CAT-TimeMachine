@@ -9,6 +9,7 @@ Each version is a git tag on `quarry-job`. To go back to one: `git checkout <tag
 | v1 | `v1-working` | `77c941a` | The working build before the assistant: 3D site, exact replay, memory and recall of similar shifts, compare, shift handoff, demo path, Littlebird notes import, presentation mode. |
 | v2 | `v2-assistant` | see tag | The site assistant (below). |
 | v3 | `v3-site-db-mcp` | see tag | Site database of the past week, history questions in chat, data export, and the MCP server (below). |
+| v4 | `v4-site-buttons` | see tag | One-click site buttons with live figures (below). |
 
 ## v2: site assistant
 
@@ -75,3 +76,14 @@ Day answers come with buttons:
 **MCP server.** `mcp/server.ts` has six tools and two resources; see `mcp/README.md`. It speaks JSON-RPC over stdio with no dependencies, and is tested by spawning it in `sitedb.test.ts`.
 
 **Tests:** 73.
+
+## v4: site buttons
+
+**What the bar does**
+- A bar under the job cards has one button per site: Whole site, North pit, West face, Ready line, Narrow cut, Crusher, and Waste dump.
+- Each button shows a live figure, such as "loading T-01", "3 waiting", "820 t/h", "42% wet", or "access protest".
+- Each button has a dot: green when normal, amber when trucks queue or the road is wet, red when blocked by a closure or protest.
+
+**What a click does**
+- The camera flies to that site and the live analytics card is pinned for it.
+- A second click, or Whole site, returns to the overview.

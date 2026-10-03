@@ -867,3 +867,23 @@ button.sim-badge:hover { background: rgba(243, 178, 63, .14); }
 .is-presenting .site-card { right: 14px; }
 @media (max-width: 860px) { .site-card { top: auto; bottom: 16px; right: 12px; width: min(268px, calc(100% - 24px)); } }
 @media (prefers-reduced-motion: reduce) { .chat-bubble.typing i, .site-card { animation: none; } }
+
+/* Site buttons under the job cards: one click flies there and pins the live card. */
+.stage-top { position: absolute; z-index: 5; top: 14px; left: 14px; right: 74px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.stage-top > .kpis { position: static; }
+.stage-top > .site-card { position: static; align-self: flex-end; pointer-events: auto; }
+.site-bar { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: auto; align-self: flex-start; }
+.site-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px; border-radius: 99px; border: 1px solid var(--glass-line); background: rgba(22, 20, 18, .78); backdrop-filter: blur(10px); color: var(--text-2); font-size: 12px; white-space: nowrap; transition: border-color .15s, background .15s, color .15s; }
+.site-btn b { font-weight: 650; color: var(--text); }
+.site-btn small { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.site-btn i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: none; }
+.site-btn.tone-warn i { background: var(--amber); }
+.site-btn.tone-alert i { background: var(--red); box-shadow: 0 0 0 3px rgba(240, 130, 96, .2); }
+.site-btn.tone-alert small { color: #ffb39b; }
+.site-btn:hover { border-color: rgba(243, 178, 63, .55); }
+.site-btn.is-on { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
+.site-btn.is-on b, .site-btn.is-on small, .site-btn.is-on svg { color: var(--amber-ink); }
+@media (max-width: 640px) {
+  .stage-top { top: 10px; left: 10px; right: 56px; }
+  .site-bar { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+}

@@ -465,3 +465,43 @@ export function interpret(input: string, ctx: Context): Reply {
   if (target) return { text: `${sayReport(siteReport(ctx.viewing, target))}`, steps: [{ kind: 'focus', target }] };
   return { text: 'I didn’t catch that. I can change the shift (closures, protests, rain, routing, the grader), move the camera, and answer from the simulation and memory.', steps: [], suggestions: ['Help', ...STARTERS.slice(0, 3)] };
 }
+
+/** The places a person can jump to with one click, in the order they sit along the haul. */
+export const SITES: { label: string; target: FocusTarget }[] = [
+  { label: 'North pit', target: { kind: 'node', id: 'north' } },
+  { label: 'West face', target: { kind: 'node', id: 'west' } },
+  { label: 'Ready line', target: { kind: 'node', id: 'ready' } },
+  { label: 'Narrow cut', target: { kind: 'segment', id: 'narrow-cut' } },
+  { label: 'Crusher', target: { kind: 'node', id: 'crusher' } },
+  { label: 'Waste dump', target: { kind: 'node', id: 'waste' } },
+];
+
+/** One live figure and a tone for a site button: alert when the place is blocked, warn when trucks queue there. */
+export function siteChip(state: SimState, target: FocusTarget): { metric: string; tone: 'ok' | 'warn' | 'alert' } {
+  const held = (seg: SegmentId) => state.config.protests?.includes(seg) ? 'protest' : !state.config.roads[seg].open ? 'closed' : null;
+  if (target.kind === 'segment') {
+    const block = held(target.id), road = state.roads[target.id];
+    if (block) return { metric: block, tone: 'alert' };
+    return { metric: road.softSpot ? 'soft spot' : `${Math.round(road.wetness * 100)}% wet`, tone: road.softSpot || road.wetness > 0.5 ? 'warn' : 'ok' };
+  }
+  if (target.kind === 'truck') return { metric: '', tone: 'ok' };
+  const id = target.id;
+  if (id === 'north' || id === 'west') {
+    const access = id === 'north' ? 'north-access' : 'west-access';
+    const block = held(access);
+    if (block) return { metric: `access ${block}`, tone: 'alert' };
+    const queued = state.trucks.filter((t) => t.phase === 'approaching' && t.assignment === id).length;
+    const loading = state.loaders[id].loading;
+    return { metric: loading ? `loading ${loading}` : queued ? `${queued} waiting` : 'idle', tone: queued > 1 ? 'warn' : 'ok' };
+  }
+  if (id === 'crusher') {
+    const m = metrics(state), block = held('crusher-approach');
+    return { metric: `${Math.round(m.processRate)} t/h${block ? ` · approach ${block}` : ''}`, tone: block ? 'alert' : state.time > 900 && m.buffer < 1 ? 'warn' : 'ok' };
+  }
+  if (id === 'waste') return { metric: `${Math.round(state.wasteReceived).toLocaleString('en-US')} t`, tone: held('waste-haul') ? 'alert' : 'ok' };
+  if (id === 'ready') {
+    const out = state.trucks.filter((t) => t.phase === 'unavailable').length;
+    return { metric: out ? `${out} in service` : 'all trucks out', tone: 'ok' };
+  }
+  return { metric: '', tone: 'ok' };
+}

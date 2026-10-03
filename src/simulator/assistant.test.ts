@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { interpret, routeImpact, siteReport } from './assistant.ts';
+import { interpret, routeImpact, siteChip, siteReport, SITES } from './assistant.ts';
 import type { Context } from './assistant.ts';
 import { applyConfig } from './engine.ts';
 import { exampleHistory } from './episodes.ts';
@@ -72,4 +72,15 @@ test('a logged protest becomes a replayable memory with the road blocked and the
   assert.ok(!decodeRun(run).mismatch);
   assert.ok(run.events.some((e) => e.title === 'Protest sit-in blocks North pit access'));
   assert.ok(run.events.some((e) => e.title === 'Protest cleared: North pit access reopened'));
+});
+
+test('site buttons: every site has a live figure, and a blocked access turns its site red', () => {
+  const c = ctx();
+  for (const { target } of SITES) assert.ok(siteChip(c.live, target).metric, JSON.stringify(target));
+  const reply = interpret('Protesters are blocking the north pit access', c);
+  const apply = reply.steps.find((s) => s.kind === 'apply');
+  assert.ok(apply && apply.kind === 'apply');
+  const after = applyConfig(c.live, apply.config);
+  assert.deepEqual(siteChip(after, { kind: 'node', id: 'north' }), { metric: 'access protest', tone: 'alert' });
+  assert.equal(siteChip(after, { kind: 'node', id: 'west' }).tone === 'alert', false);
 });

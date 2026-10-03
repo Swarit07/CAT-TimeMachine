@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import { Bot, FileUp, MapPin, Send, User, X } from 'lucide-react';
-import { siteReport } from '../assistant';
+import { Bot, FileUp, MapPin, ScanEye, Send, User, X } from 'lucide-react';
+import { siteChip, siteReport, SITES } from '../assistant';
 import type { FocusTarget } from '../assistant';
 import type { SimState } from '../model';
 
@@ -64,4 +64,20 @@ export const SiteCard = memo(function SiteCard({ frame, target, onClose }: { fra
     {report.trucks.length > 0 && <ul>{report.trucks.slice(0, 5).map((t) => <li key={t}>{t}</li>)}</ul>}
     {report.alert && <p className="site-alert">{report.alert}</p>}
   </aside>;
+});
+
+const same = (a: FocusTarget | null, b: FocusTarget) => !!a && a.kind === b.kind && a.id === b.id;
+
+/** One button per place on the site: a click flies the camera there and pins its live analytics. */
+export const SiteBar = memo(function SiteBar({ frame, active, onPick, onOverview }: { frame: SimState; active: FocusTarget | null; onPick: (target: FocusTarget) => void; onOverview: () => void }) {
+  return <nav className="site-bar" aria-label="Jump to a site">
+    <button type="button" className={`site-btn ${active ? '' : 'is-on'}`} onClick={onOverview} aria-pressed={!active}><ScanEye size={13} /><b>Whole site</b></button>
+    {SITES.map(({ label, target }) => {
+      const chip = siteChip(frame, target);
+      const on = same(active, target);
+      return <button key={label} type="button" className={`site-btn ${on ? 'is-on' : ''} tone-${chip.tone}`} aria-pressed={on} onClick={() => on ? onOverview() : onPick(target)} title={`Zoom into ${label} and show its live numbers`}>
+        <i aria-hidden="true" /><b>{label}</b>{chip.metric && <small>{chip.metric}</small>}
+      </button>;
+    })}
+  </nav>;
 });
