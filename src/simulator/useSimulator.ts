@@ -259,6 +259,16 @@ export function useSimulator(notify: Notify) {
     publish(end);
   }, [notify, publish, setMemory, setMode, still]);
 
+  /** Add finished runs (for example the example site history), replacing any with the same id. */
+  const addMemories = useCallback((runs: StoredRun[], message: string) => {
+    const ids = new Set(runs.map((r) => r.id));
+    const next = [...runs, ...storedRef.current.filter((r) => !ids.has(r.id))];
+    const dropped = next.slice(MAX_RUNS);
+    persist(next.slice(0, MAX_RUNS), dropped.length ? `${message} The oldest ${dropped.length === 1 ? 'memory was' : `${dropped.length} memories were`} removed to keep ${MAX_RUNS}.` : message);
+  }, [persist]);
+  /** The live run's starting settings (its later decisions are in its event log). */
+  const liveStart = useCallback(() => recRef.current.config, []);
+
   const removeMemory = useCallback((id: string) => {
     const run = storedRef.current.find((r) => r.id === id);
     if (persist(storedRef.current.filter((r) => r.id !== id), `Deleted “${run?.name ?? 'memory'}”.`)) {
@@ -326,6 +336,7 @@ export function useSimulator(notify: Notify) {
     frame: snap.view, live, mode, playing, speed, setSpeed, memory, stored, legacy, linkedId, baseline, baselineId, setBaselineId,
     motionRef, events, series, seriesLength: snap.seriesLength, unsaved, runKey, everPlayed,
     startNew, seek, returnLive, togglePlay, setPlaying, apply, branchHere, save, openMemory, removeMemory, removeLegacy, renameMemory, note, grade,
+    addMemories, liveStart,
   };
 }
 

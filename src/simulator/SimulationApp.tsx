@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Activity, AlertTriangle, BookOpen, CircleHelp, GitBranch, History, PanelRightOpen, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Activity, AlertTriangle, BookOpen, CircleHelp, ClipboardList, GitBranch, History, PanelRightOpen, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { World } from '../scene/World';
 import type { SceneStats, ViewName } from '../scene/World';
+import { decisionsLine, exampleHistory, handoffText, recall } from './episodes';
 import { duration, requiresRestart, simClock } from './model';
 import type { SimConfig } from './model';
 import type { LegacyRun, StoredRun } from './storage';
@@ -165,6 +166,42 @@ export default function SimulationApp() {
     notify(`Loaded the starting conditions from “${name}”. Review them, then apply or start a new run.`, 'info');
   }, [mode, sim, openTab, notify]);
 
+  const loadExamples = useCallback(() => {
+    sim.addMemories(exampleHistory(), 'Added an example site history: the morning storm run three ways, each with a note. Example memories are simulated, like every run here.');
+  }, [sim]);
+
+  const showHandoff = useCallback(() => {
+    const text = handoffText(live.config.name, live, sim.liveStart());
+    const download = () => {
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `shift-handoff-${simClock(live.time, live.config).replace(/[^0-9a-z]+/gi, '').toLowerCase()}.txt`;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    setDialog({
+      title: 'Shift handoff', icon: <ClipboardList size={20} />, wide: true,
+      body: <><p>Built from this run’s settings, event log, notes, and decisions, in the order they happened.</p><pre className="handoff">{text}</pre></>,
+      actions: [
+        { label: 'Copy', tone: 'primary', autoFocus: true, onSelect: () => { navigator.clipboard?.writeText(text).then(() => notify('Shift handoff copied.', 'success'), () => notify('Copying is blocked here; use Download instead.', 'warning')); } },
+        { label: 'Download', onSelect: () => { download(); notify('Shift handoff downloaded as a text file.', 'success'); } },
+        { label: 'Done', onSelect: close },
+      ],
+    });
+  }, [live, sim, notify, close]);
+
+  // When this shift first runs into weather, a road problem, or a queue, say so if memory holds a similar shift.
+  const recalledRun = useRef(-1);
+  useEffect(() => {
+    if (mode !== 'live' || recalledRun.current === sim.runKey) return;
+    if (!live.events.some((e) => e.kind === 'environment' || /Queue at the narrow cut|Soft spot/.test(e.title))) return;
+    const found = recall(live.config, sim.stored, sim.linkedId);
+    if (!found.length) return;
+    recalledRun.current = sim.runKey;
+    const best = found[0];
+    notify(`Memory holds ${found.length} similar past shift${found.length > 1 ? 's' : ''}. Best recorded: “${best.run.name}”, ${Math.round(best.episode.progress * 100)}% of target. Tried: ${decisionsLine(best.episode)}`, 'info', { label: 'See what was tried', onSelect: () => openTab('memory') });
+  }, [mode, live.events, live.config, sim.runKey, sim.stored, sim.linkedId, notify, openTab]);
+
   const showAssumptions = useCallback((group?: string) => setDialog({
     title: 'Assumptions & sources',
     icon: <BookOpen size={20} />,
@@ -205,7 +242,8 @@ export default function SimulationApp() {
   }), [close, updatePrefs, showAssumptions]);
 
   const edge = mode === 'memory' && sim.memory ? sim.memory.recording.end.time : live.time;
-  const steps = useMemo(() => guideSteps({ live, everPlayed: sim.everPlayed, stored: sim.stored, baselineId: sim.baselineId }), [live, sim.everPlayed, sim.stored, sim.baselineId]);
+  // The demo path counts what the user did; the example site history does not tick its steps.
+  const steps = useMemo(() => guideSteps({ live, everPlayed: sim.everPlayed, stored: sim.stored.filter((r) => !r.id.startsWith('example-')), baselineId: sim.baselineId }), [live, sim.everPlayed, sim.stored, sim.baselineId]);
 
   const guideAction = useCallback((id: string) => {
     if (id === 'run') { if (!sim.playing) sim.togglePlay(); return; }
@@ -304,7 +342,7 @@ export default function SimulationApp() {
         {tab === 'machines' && <MachinesPanel frame={frame} events={sim.events} mode={mode} selected={selected} follow={follow} onSelect={select} onFollow={setFollow} onNote={sim.note} onSeek={sim.seek} onGrade={sim.grade} onAssumptions={showAssumptions} />}
         {tab === 'memory' && <MemoryPanel stored={sim.stored} legacy={sim.legacy} onRemoveLegacy={requestRemoveLegacy} live={live} frame={frame} mode={mode} memory={sim.memory} unsaved={sim.unsaved} linkedId={sim.linkedId}
           baseline={sim.baseline} baselineId={sim.baselineId} onSave={sim.save} onOpen={sim.openMemory} onClose={sim.returnLive} onRemove={requestRemove}
-          onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} />}
+          onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} onExamples={loadExamples} onHandoff={showHandoff} />}
       </div>
     </aside>
     <div className="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />

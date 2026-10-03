@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, BookmarkPlus, Check, Copy, History, Info, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, BookmarkPlus, Check, ClipboardList, Copy, History, Info, Lightbulb, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
 import { metrics } from '../engine';
+import { decisionsLine, recall } from '../episodes';
 import { duration, ENGINE_VERSION, rainTotal, routingLabels, simClock } from '../model';
 import type { SimConfig, SimState } from '../model';
 import { stateAt } from '../recording';
@@ -93,9 +94,11 @@ interface Props {
   onRename: (id: string, name: string) => void;
   onBaseline: (id: string | null) => void;
   onUseConditions: (config: SimConfig, name: string) => void;
+  onExamples: () => void;
+  onHandoff: () => void;
 }
 
-export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRemoveLegacy, onRename, onBaseline, onUseConditions }: Props) {
+export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRemoveLegacy, onRename, onBaseline, onUseConditions, onExamples, onHandoff }: Props) {
   const linked = stored.find((r) => r.id === linkedId);
   const [name, setName] = useState(linked?.name ?? live.config.name);
   useEffect(() => setName(linked?.name ?? live.config.name), [linked?.name, live.config.name]);
@@ -110,6 +113,8 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
     }
     return best?.id ?? null;
   }, [stored, live.config]);
+  const recalled = useMemo(() => recall(live.config, stored, linkedId), [live.config, stored, linkedId]);
+  const hasExamples = stored.some((r) => r.id.startsWith('example-'));
 
   return <div className="panel-body memory">
     <header className="panel-intro">
@@ -129,18 +134,42 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
           {linked ? <><Check size={15} />Update memory</> : <><BookmarkPlus size={15} />Save to memory</>}
         </button>
         {linked && <button className="btn quiet" disabled={live.time < 1} onClick={() => onSave({ name: name === linked.name ? `${name} (copy)` : name, asNew: true })}><Copy size={14} />Save as new</button>}
+        <button className="btn quiet" disabled={live.time < 1} onClick={onHandoff} title="Situation, what happened, notes, decisions, and outcome so far, for the next superintendent"><ClipboardList size={14} />Shift handoff</button>
       </div>
       {live.time < 1 && <small className="hint is-visible">Press Play to generate a run worth remembering.</small>}
     </section>
 
     {baseline && <Comparison frame={frame} baseline={baseline} onClear={() => onBaseline(null)} />}
 
+    {recalled.length > 0 && <section className="recall" aria-label="Similar past shifts">
+      <div className="group-title"><span><Lightbulb size={14} />Similar past shifts: what was tried</span><span className="count">{recalled.length}</span></div>
+      <ol className="recall-list">
+        {recalled.map(({ run, signals, episode }, i) => <li key={run.id} className={`recall-item ${i === 0 && recalled.length > 1 ? 'is-best' : ''}`}>
+          <div className="recall-head">
+            <strong>{run.name}</strong>
+            <span className="recall-score">{Math.round(episode.progress * 100)}%<small> of target</small></span>
+          </div>
+          <div className="tags">{signals.map((sig) => <span key={sig.key} className={sig.matched ? 'tag match' : 'tag'} title={sig.matched ? 'Same as this shift' : 'Different from this shift'}>{sig.label}</span>)}</div>
+          <p className="recall-line"><b>Tried</b>{decisionsLine(episode)}</p>
+          {episode.observations[0] && <p className="recall-line"><b>Noted</b>{episode.observations[0].clock}: “{episode.observations[0].text}”</p>}
+          <p className="recall-line"><b>Outcome</b>{episode.outcome}</p>
+          <div className="run-actions">
+            {memory?.id === run.id && mode === 'memory' ? <button className="btn small primary" onClick={onClose}><X size={13} />Close</button> : <button className="btn small quiet" disabled={run.engine !== ENGINE_VERSION} onClick={() => onOpen(run.id)}><Play size={13} />Replay</button>}
+            <button className={`btn small ${baselineId === run.id ? 'is-on' : 'quiet'}`} aria-pressed={baselineId === run.id} disabled={run.engine !== ENGINE_VERSION} onClick={() => onBaseline(baselineId === run.id ? null : run.id)}><ArrowLeftRight size={13} />{baselineId === run.id ? 'Comparing' : 'Compare'}</button>
+          </div>
+        </li>)}
+      </ol>
+      <p className="fineprint">Matched on five visible rules: weather (both dry, or rain within 5 mm), road problem, narrow cut open or closed, fleet within one truck, and the same job. Equally similar shifts are listed by how much of their target they processed. Each outcome happened under that shift’s own decisions; it is a record, not a prediction for this one.</p>
+    </section>}
+
     <div className="group-title"><span>Saved memories</span><span className="count">{stored.length} of {MAX_RUNS}</span></div>
     {stored.length === 0 && <div className="empty">
       <History size={28} strokeWidth={1.5} />
       <strong>Your first memory starts here</strong>
       <p>Run the standard shift and save it. Then try the morning storm or a different routing rule, save again, and compare what happened.</p>
+      <button className="btn small quiet" onClick={onExamples}><History size={13} />Load an example site history</button>
     </div>}
+    {stored.length > 0 && !hasExamples && <button className="link-btn add-examples" onClick={onExamples}><History size={13} />Add an example site history: the morning storm three ways</button>}
 
     <ul className="runs">
       {stored.map((run) => {

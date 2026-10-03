@@ -762,3 +762,18 @@ button.sim-badge:hover { background: rgba(243, 178, 63, .14); }
   .road-meters { gap: 10px; }
 }
 .machine-card-head strong, .machine-card-head .truck-model { white-space: nowrap; }
+
+/* Memory: similar past shifts and shift handoff */
+.recall { display: grid; gap: 10px; }
+.recall .group-title svg { color: var(--amber-2); margin-right: 6px; vertical-align: -2px; }
+.recall-list { list-style: none; margin: -4px 0 0; padding: 0; display: grid; gap: 10px; }
+.recall-item { padding: 13px 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--raised); display: grid; gap: 8px; }
+.recall-item.is-best { border-color: rgba(243, 178, 63, .55); background: linear-gradient(var(--amber-soft), transparent 70%), var(--raised); }
+.recall-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.recall-head strong { font-size: 13.5px; }
+.recall-score { flex: none; font-size: 18px; font-weight: 700; color: var(--amber-2); font-variant-numeric: tabular-nums; }
+.recall-score small { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.recall-line { font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+.recall-line b { display: inline-block; min-width: 62px; margin-right: 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.add-examples { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.handoff { margin: 0; max-height: min(52vh, 460px); overflow: auto; padding: 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--raised); color: var(--text-2); font: 12.5px/1.55 ui-monospace, 'SF Mono', Menlo, monospace; white-space: pre-wrap; }
