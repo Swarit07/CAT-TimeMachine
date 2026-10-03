@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
-import { limits, normalizeField } from '../model';
-import type { NumericKey } from '../model';
+import { normalizeValue } from '../model';
 import type { Tone } from '../useSimulator';
 
 export const fmt = (value: number, digits = 0) => value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -13,17 +12,17 @@ export function signed(value: number, digits = 0, unit = '') {
 }
 
 /** Number input that lets people type freely and clamps/snaps only when the value is committed. */
-export function NumberField({ field, value, onChange, label, disabled }: { field: NumericKey; value: number; onChange: (value: number) => void; label: string; disabled?: boolean }) {
+export function NumberField({ range, value, onChange, label, disabled }: { range: [number, number, number]; value: number; onChange: (value: number) => void; label: string; disabled?: boolean }) {
   const [text, setText] = useState(String(value));
   const focused = useRef(false);
   useEffect(() => { if (!focused.current) setText(String(value)); }, [value]);
   const commit = () => {
     const parsed = Number(text.replace(',', '.'));
-    const next = text.trim() === '' || !Number.isFinite(parsed) ? value : normalizeField(field, parsed);
+    const next = text.trim() === '' || !Number.isFinite(parsed) ? value : normalizeValue(range, parsed);
     setText(String(next));
     if (next !== value) onChange(next);
   };
-  const [min, max, step] = limits[field];
+  const [min, max, step] = range;
   return <input className="num" type="text" inputMode="decimal" aria-label={`${label} value`} disabled={disabled} value={text}
     onFocus={(e) => { focused.current = true; e.currentTarget.select(); }}
     onBlur={() => { focused.current = false; commit(); }}
@@ -33,7 +32,7 @@ export function NumberField({ field, value, onChange, label, disabled }: { field
       if (e.key === 'Escape') { setText(String(value)); e.currentTarget.blur(); }
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        const next = normalizeField(field, value + (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1));
+        const next = normalizeValue(range, value + (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1));
         setText(String(next)); onChange(next);
       }
     }}

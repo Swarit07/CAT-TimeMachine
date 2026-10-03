@@ -1,10 +1,11 @@
 import { memo } from 'react';
 import type { CSSProperties } from 'react';
-import { Activity, Crosshair, CloudRain, Gauge, GitBranch, History, Mountain, Pickaxe, Route, ScanEye, Sun, Tag, X } from 'lucide-react';
-import { metrics, sampleFrame } from '../engine';
+import { Activity, AlertTriangle, Clock, Crosshair, CloudRain, Flag, Gauge, GitBranch, History, Mountain, Pickaxe, Route, ScanEye, Sun, Tag, X } from 'lucide-react';
+import { metrics } from '../engine';
+import { stateAt } from '../recording';
 import { duration, simClock } from '../model';
 import type { SimState } from '../model';
-import { phaseColor, phaseLabels } from '../phases';
+import { phaseColor, phaseLabels, truckTask } from '../phases';
 import type { SavedRun } from '../storage';
 import type { Mode } from '../useSimulator';
 import type { SceneStats, ViewName } from '../../scene/World';
@@ -12,53 +13,61 @@ import { fmt, signed } from './primitives';
 
 const views: { id: ViewName; label: string; icon: typeof ScanEye; key: string }[] = [
   { id: 'overview', label: 'Whole site', icon: ScanEye, key: '1' },
-  { id: 'loading', label: 'Loading face', icon: Pickaxe, key: '2' },
-  { id: 'haul', label: 'Haul road', icon: Route, key: '3' },
-  { id: 'dump', label: 'Tipping area', icon: Mountain, key: '4' },
+  { id: 'loading', label: 'Loading faces', icon: Pickaxe, key: '2' },
+  { id: 'haul', label: 'Narrow cut', icon: Route, key: '3' },
+  { id: 'dump', label: 'Crusher', icon: Mountain, key: '4' },
 ];
 
 export const Kpis = memo(function Kpis({ frame, baseline }: { frame: SimState; baseline: SavedRun | null }) {
   const m = metrics(frame);
-  const baselineEnd = baseline ? baseline.frames.at(-1)!.time : 0;
-  const past = baseline && frame.time <= baselineEnd ? sampleFrame(baseline.frames, frame.time) : null;
+  const c = frame.config;
+  const baselineEnd = baseline ? baseline.recording.end.time : 0;
+  const past = baseline && frame.time <= baselineEnd ? stateAt(baseline.recording, frame.time) : null;
   const pm = past ? metrics(past) : null;
+  const sameTarget = !baseline || baseline.config.target === c.target;
   const delta = (value: number, base: number | undefined, unit: string, invert = false) => {
     if (base === undefined) return null;
     const d = value - base;
     const tone = Math.abs(d) < 0.5 ? 'flat' : (d > 0) !== invert ? 'up' : 'down';
     return <em className={`delta ${tone}`} title="Difference from the compared memory at the same elapsed time">{signed(d, 0, unit)} vs memory</em>;
   };
-  const rain = frame.config.rainfall;
+  const queued = m.queue.loader + m.queue.crusher + m.queue.waste + m.queue.road;
   return <div className="kpis" aria-label="Key operating measures">
-    <div className="kpi hero">
-      <span>Production</span>
-      <strong>{fmt(m.production)}<small>t/hr</small></strong>
-      {delta(m.production, pm?.production, '') ?? (baseline && !past
+    <div className={`kpi hero ${frame.status === 'complete' ? 'done' : ''}`}>
+      <span>Processed</span>
+      <strong>{fmt(m.processed)}<small>/ {fmt(c.target)} t</small></strong>
+      <i className="progress" aria-hidden="true"><b style={{ width: `${m.progress * 100}%` }} /></i>
+      {delta(m.processed, pm?.processed, ' t') ?? (baseline && !past
         ? <em title="The compared memory is shorter than this point in the run">Memory ended at +{duration(baselineEnd)}</em>
-        : <em>{frame.time < 600 ? 'Warming up · since start' : 'From unloads · last 10 min'}</em>)}
+        : <em>{Math.round(m.progress * 100)}% of target{!sameTarget ? ' · memory had a different target' : ''}</em>)}
     </div>
     <div className="kpi">
-      <span>Delivered</span>
-      <strong>{fmt(frame.delivered)}<small>t</small></strong>
-      {delta(frame.delivered, past?.delivered, ' t') ?? <em>{m.totalCycles} load{m.totalCycles === 1 ? '' : 's'} tipped</em>}
+      <span>Crusher</span>
+      <strong>{fmt(m.processRate)}<small>t/hr</small></strong>
+      <em>Buffer {fmt(m.buffer)} / {c.bufferCapacity} t</em>
     </div>
     <div className="kpi">
-      <span>Loader busy</span>
-      <strong>{fmt(m.utilization)}<small>%</small></strong>
-      <em>{m.loadingQueue ? `${m.loadingQueue} truck${m.loadingQueue > 1 ? 's' : ''} waiting` : 'No trucks waiting'}</em>
+      <span>Delivered raw</span>
+      <strong>{fmt(m.delivered)}<small>t</small></strong>
+      {delta(m.delivered, pm?.delivered, ' t') ?? <em>+ {fmt(m.waste)} t to waste dump</em>}
     </div>
-    <div className={`kpi ${m.roadQueue >= 3 ? 'alert' : ''}`}>
-      <span>Road queue</span>
-      <strong>{m.roadQueue}<small>truck{m.roadQueue === 1 ? '' : 's'}</small></strong>
-      {delta(m.roadQueue, pm?.roadQueue, '', true) ?? <em>{frame.config.bottleneck ? 'Restriction in place' : 'Stopped on the haul road'}</em>}
+    <div className={`kpi ${queued >= 3 || m.queue.blocked ? 'alert' : ''}`}>
+      <span>Waiting</span>
+      <strong>{queued + m.queue.blocked}<small>truck{queued + m.queue.blocked === 1 ? '' : 's'}</small></strong>
+      <em>{m.queue.blocked ? `${m.queue.blocked} blocked` : `Loader ${m.queue.loader} · Tip ${m.queue.crusher + m.queue.waste} · Road ${m.queue.road}`}</em>
     </div>
     <div className="kpi weather" style={{ '--wet': `${frame.wetness * 100}%` } as CSSProperties}>
-      <span>{rain ? <CloudRain size={13} /> : <Sun size={13} />}{rain ? `Rain ${rain} mm/hr` : 'Dry'} · {frame.config.surface === 'clay' ? 'Clay' : 'Gravel'}</span>
-      <strong>{fmt(frame.wetness * 100)}<small>% wet</small></strong>
+      <span>{frame.status === 'running' ? <><Clock size={13} />Shift left</> : <><Flag size={13} />Shift</>}</span>
+      <strong>{frame.status === 'running' ? duration(m.remainingTime) : frame.status === 'complete' ? 'Done' : frame.status === 'deadline' ? 'Ended' : 'Empty'}</strong>
+      <em>{c.rainfall ? <><CloudRain size={12} /> {c.rainfall} mm/hr · {fmt(frame.wetness * 100)}% wet</> : <><Sun size={12} /> Dry · {c.surface === 'clay' ? 'clay' : 'gravel'}</>}</em>
       <i className="wet-bar" aria-hidden="true" />
     </div>
   </div>;
 });
+
+const outcomeText = (s: SimState) => s.status === 'complete' ? `Target reached at ${simClock(s.time, s.config)}`
+  : s.status === 'deadline' ? `Shift ended at ${Math.round(metrics(s).progress * 100)}% of target`
+    : 'Every face is empty before the target';
 
 interface HudProps {
   frame: SimState;
@@ -84,7 +93,14 @@ interface HudProps {
 
 export const StageHud = memo(function StageHud({ frame, mode, liveTime, memoryName, selected, follow, view, labels, economy, showStats, stats, onView, onLabels, onEconomy, onStats, onFollow, onSelect, onReturnLive, onBranch }: HudProps) {
   const truck = frame.trucks.find((t) => t.id === selected);
+  const blocked = frame.trucks.filter((t) => t.wait === 'no-route' || t.wait === 'no-material').length;
   return <>
+    {mode === 'live' && frame.status !== 'running' && <div className={`mode-banner outcome ${frame.status}`} role="status">
+      <Flag size={15} /><span><strong>{outcomeText(frame)}</strong> · save it to memory, or rewind and branch to test a different decision</span>
+    </div>}
+    {mode === 'live' && frame.status === 'running' && blocked > 0 && <div className="mode-banner blocked" role="status">
+      <AlertTriangle size={15} /><span><strong>{blocked} truck{blocked > 1 ? 's' : ''} blocked</strong> · {frame.trucks.some((t) => t.wait === 'no-route') ? 'no open route; reopen a road or change the routing rule' : 'no material at the assigned face'}</span>
+    </div>}
     {mode !== 'live' && <div className={`mode-banner ${mode}`} role="status">
       <History size={15} />
       <span>{mode === 'history'
@@ -110,11 +126,12 @@ export const StageHud = memo(function StageHud({ frame, mode, liveTime, memoryNa
         <strong>{truck.id}</strong><span className="phase-pill"><i />{phaseLabels[truck.phase]}</span>
         <button className="icon-btn" aria-label="Deselect truck" onClick={() => onSelect(null)}><X size={15} /></button>
       </div>
+      <p className="machine-task">{truckTask(truck)}</p>
       <dl>
         <div><dt>Speed</dt><dd>{fmt(truck.speed, 1)} <small>km/h</small></dd></div>
-        <div><dt>Payload</dt><dd>{fmt(truck.payload, 1)} <small>/ {frame.config.truckCapacity} t</small></dd></div>
-        <div><dt>Cycles</dt><dd>{truck.cycles}</dd></div>
-        <div><dt>Fuel used</dt><dd>{fmt(truck.fuelUsed, 1)} <small>L</small></dd></div>
+        <div><dt>Payload</dt><dd>{fmt(truck.payload, 1)} <small>/ {frame.config.payload} t</small></dd></div>
+        <div><dt>Loads tipped</dt><dd>{truck.cycles}</dd></div>
+        <div><dt>Waiting so far</dt><dd>{duration(truck.waitingSeconds)}</dd></div>
       </dl>
       <button className={`btn small ${follow ? 'primary' : 'quiet'}`} onClick={() => onFollow(!follow)}><Crosshair size={14} />{follow ? 'Stop following' : 'Follow this truck'}</button>
     </div>}

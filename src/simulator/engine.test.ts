@@ -1,114 +1,217 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addNote, advance, applyConfig, createRun, effectiveSpeed, gradeRoad, metrics, sampleFrame, step } from './engine.ts';
-import { defaultConfig, MAX_SECONDS, presets, requiresRestart, validateConfig } from './model.ts';
-import { routePoint } from './route.ts';
+import { addNote, advance, applyConfig, createRun, GAP, gradeRoad, isTravelling, materialBalance, metrics, step } from './engine.ts';
+import { defaultConfig, defaultRoads, diffConfig, presets, shiftSeconds } from './model.ts';
+import type { SimConfig, SimState } from './model.ts';
+import { findRoute, lengthLimits, nodes, segmentById, segments, segmentTable } from './site.ts';
 import { parseScenario } from './storage.ts';
 
-test('identical settings and actions generate identical recorded outcomes', () => {
-  const run = () => advance(applyConfig(advance(createRun(defaultConfig), 600), { ...defaultConfig, rainfall: 30 }), 600);
+const config = (patch: Partial<SimConfig> = {}): SimConfig => ({ ...defaultConfig, roads: defaultRoads(), ...patch });
+const withRoads = (patch: Partial<Record<keyof SimConfig['roads'], Partial<SimConfig['roads']['narrow-cut']>>>) => {
+  const roads = defaultRoads();
+  for (const [id, value] of Object.entries(patch)) Object.assign(roads[id as keyof typeof roads], value);
+  return roads;
+};
+const finish = (state: SimState) => { let s = state; while (s.status === 'running') s = step(s); return s; };
+
+/** Every physical and accounting rule the model promises, checked for one second. */
+function assertInvariants(s: SimState) {
+  const c = s.config;
+  const balance = materialBalance(s);
+  assert.ok(Math.abs(balance.accounted - balance.start) < 1e-6, `material balance at ${s.time}: ${balance.accounted} vs ${balance.start}`);
+  for (const id of ['north', 'west'] as const) {
+    const l = s.loaders[id];
+    assert.ok(l.ore >= -1e-9 && l.waste >= -1e-9 && l.reserved >= -1e-9, `inventory at ${id}`);
+    const loading = s.trucks.filter((t) => t.phase === 'loading' && t.destination === id);
+    assert.ok(loading.length <= 1, `one truck loading at ${id}`);
+    assert.equal(l.loading ?? null, loading[0]?.id ?? null);
+  }
+  const atCrusher = s.trucks.filter((t) => t.phase === 'unloading' && t.destination === 'crusher');
+  assert.ok(atCrusher.length <= 1, 'one crusher pocket');
+  assert.ok(s.trucks.filter((t) => t.phase === 'unloading' && t.destination === 'waste').length <= 2, 'two waste bays');
+  assert.ok(s.crusher.buffer >= -1e-9 && s.crusher.buffer + s.crusher.incoming <= c.bufferCapacity + 1e-6, `buffer at ${s.time}`);
+  assert.ok(s.crusher.processed <= s.crusher.received + 1e-6, 'crusher output never exceeds its input');
+  assert.ok(s.crusher.processed <= c.crusherRate * s.time / 3600 + 1e-6, 'crusher never exceeds capacity');
+  for (const t of s.trucks) {
+    assert.ok(t.payload >= -1e-9 && t.payload <= c.payload + 1e-9, `payload ${t.id}`);
+    if (t.route && t.route[t.leg]) assert.ok(t.offset >= -1e-9 && t.offset <= c.roads[t.route[t.leg].seg].length + 1e-6, `offset ${t.id}`);
+  }
+  const onCut = s.trucks.filter((t) => isTravelling(t) && t.route![t.leg].seg === 'narrow-cut');
+  assert.ok(new Set(onCut.map((t) => t.route![t.leg].dir)).size <= 1, `narrow cut is one direction at a time at ${s.time}`);
+  const groups = new Map<string, number[]>();
+  for (const t of s.trucks) if (t.route && t.route[t.leg] && t.phase !== 'unassigned') {
+    const key = `${t.route[t.leg].seg}:${t.route[t.leg].dir}`;
+    groups.set(key, [...(groups.get(key) ?? []), t.offset]);
+  }
+  for (const [key, offsets] of groups) {
+    offsets.sort((a, b) => a - b);
+    for (let i = 1; i < offsets.length; i++) assert.ok(offsets[i] - offsets[i - 1] >= GAP - 1e-6, `following distance on ${key} at ${s.time}`);
+  }
+}
+
+test('every preset keeps every invariant each second and reaches a meaningful outcome', () => {
+  for (const preset of presets) {
+    let s = createRun(preset.config);
+    while (s.status === 'running') { s = step(s); assertInvariants(s); }
+    assert.ok(['complete', 'deadline', 'exhausted'].includes(s.status), preset.id);
+    assert.ok(s.events.some((e) => /target reached|Shift ended|exhausted/i.test(e.title)), `${preset.id} records its outcome`);
+  }
+});
+
+test('identical settings and actions generate identical outcomes', () => {
+  const run = () => finish(advance(applyConfig(advance(createRun(defaultConfig), 1800), config({ roads: withRoads({ 'narrow-cut': { open: false } }) })), 600));
   assert.deepEqual(run(), run());
 });
 
-test('stepping and interventions preserve earlier snapshots', () => {
+test('stepping never mutates recorded snapshots', () => {
   const initial = createRun(defaultConfig);
   const copy = structuredClone(initial);
-  const later = advance(initial, 300);
-  addNote(gradeRoad(later), 'Road inspected');
+  const later = advance(initial, 900);
+  addNote(gradeRoad(later), 'Checked the cut');
   assert.deepEqual(initial, copy);
   assert.notEqual(later.trucks, initial.trucks);
 });
 
-test('every preset completes deliveries and respects physical bounds for an hour', () => {
-  for (const config of [...presets.map((preset) => preset.config), { ...defaultConfig, fleetSize: 10, roadLength: 400, loaderRate: 900, dumpTime: 120 }]) {
-    let state = createRun(config);
-    for (let second = 0; second < MAX_SECONDS; second++) {
-      state = step(state);
-      assert.ok(state.wetness >= 0 && state.wetness <= 1);
-      assert.ok(state.trucks.filter((truck) => truck.phase === 'loading').length <= 1);
-      assert.ok(state.trucks.filter((truck) => truck.phase === 'dumping').length <= 1);
-      for (const truck of state.trucks) {
-        assert.ok(truck.payload >= 0 && truck.payload <= config.truckCapacity);
-        assert.ok(truck.distance >= 0 && truck.distance < config.roadLength);
-        assert.ok(Number.isFinite(truck.speed) && truck.speed >= 0);
-      }
-      const positions = state.trucks.map((truck) => truck.distance).sort((a, b) => a - b);
-      for (let i = 1; i < positions.length; i++) assert.ok(positions[i] - positions[i - 1] >= 13.9, `Trucks overlap at second ${second + 1}`);
-      assert.equal(state.delivered, metrics(state).totalCycles * config.truckCapacity);
+test('a delivery to the crusher is not instant processed output', () => {
+  let s = createRun(defaultConfig);
+  while (s.crusher.received === 0) s = step(s);
+  assert.ok(s.crusher.processed < s.crusher.received, 'processed lags delivered');
+  assert.ok(s.crusher.buffer > 0);
+});
+
+test('closing the narrow cut reroutes trucks over the ring road', () => {
+  let s = createRun(config({ roads: withRoads({ 'narrow-cut': { open: false } }) }));
+  let ringUsed = false;
+  for (let i = 0; i < 3600; i++) {
+    s = step(s);
+    for (const t of s.trucks) if (t.route && t.route[t.leg]) {
+      assert.notEqual(t.route[t.leg].seg === 'narrow-cut' && isTravelling(t) && t.offset > 0, true, 'no truck travels a closed road');
+      if (t.route[t.leg].seg === 'ring-east') ringUsed = true;
     }
-    assert.ok(state.delivered > 0, config.name);
-    assert.ok(metrics(state).utilization <= 100);
+  }
+  assert.ok(ringUsed);
+  assert.ok(s.crusher.received > 0);
+});
+
+test('closing every route to the crusher gives an explained blocked state, and reopening resumes work', () => {
+  let s = advance(createRun(defaultConfig), 1200);
+  s = applyConfig(s, config({ roads: withRoads({ 'narrow-cut': { open: false }, 'ring-south': { open: false } }) }));
+  assert.match(s.events.at(-1)!.title, /Road closed: Narrow cut, South ring road/);
+  s = advance(s, 1500);
+  assert.ok(s.events.some((e) => e.title === 'No open route'), 'records that trucks have no route');
+  assert.ok(s.events.some((e) => e.title === 'Operation stalled'), 'records the stall with a reason');
+  assert.ok(s.trucks.some((t) => t.wait === 'no-route'));
+  const stalled = s.crusher.processed;
+  s = advance(applyConfig(s, config()), 900);
+  assert.ok(s.crusher.processed > stalled, 'work resumes after reopening');
+  assert.ok(s.trucks.every((t) => t.wait !== 'no-route'));
+});
+
+test('an exhausted face produces no more material; trucks are reassigned or wait', () => {
+  const small = config({ northOre: 300, northWaste: 0 });
+  let s = createRun(small);
+  let exhaustedAt = -1;
+  while (s.status === 'running') {
+    s = step(s);
+    if (s.loaders.north.exhausted && exhaustedAt < 0) exhaustedAt = s.time;
+    if (exhaustedAt >= 0) assert.equal(s.loaders.north.ore + s.loaders.north.reserved, 0);
+  }
+  assert.ok(exhaustedAt > 0);
+  assert.ok(s.events.some((e) => e.title === 'North pit face exhausted'));
+  assert.ok(s.trucks.every((t) => t.assignment === 'west' || t.cycles > 0));
+  const stuck = advance(createRun(config({ northOre: 300, northWaste: 0, reassign: false })), 3600);
+  assert.ok(stuck.trucks.some((t) => t.wait === 'no-material'), 'without reassignment, trucks wait for an assignment');
+});
+
+test('runs end at the target, the shift deadline, or when material runs out', () => {
+  const complete = finish(createRun(config({ target: 1000 })));
+  assert.equal(complete.status, 'complete');
+  assert.ok(complete.crusher.processed >= 1000);
+  const deadline = finish(createRun(config({ shiftHours: 1 })));
+  assert.equal(deadline.status, 'deadline');
+  assert.equal(deadline.time, shiftSeconds(deadline.config));
+  const exhausted = finish(createRun(config({ northOre: 300, westOre: 300, northWaste: 0, westWaste: 0, target: 5000 })));
+  assert.equal(exhausted.status, 'exhausted');
+  assert.ok(Math.abs(exhausted.crusher.processed - 600) < 1e-6, 'every tonne of ore was processed and nothing more');
+});
+
+test('adding trucks cannot raise processing above crusher capacity', () => {
+  const many = finish(createRun(config({ fleetSize: 10, northTrucks: 5, crusherRate: 500, target: 20000, northOre: 20000, westOre: 20000, shiftHours: 2 })));
+  assert.ok(many.crusher.processed <= 500 * 2 + 1e-6);
+  assert.ok(many.crusher.processed > 900, 'the crusher is kept busy');
+});
+
+test('loaders strip unsuitable material to the waste dump before ore', () => {
+  let s = createRun(defaultConfig);
+  let firstWestOre = -1, wasteDoneAt = -1;
+  while (s.time < 6000 && s.status === 'running') {
+    s = step(s);
+    const west = s.trucks.find((t) => t.phase === 'loading' && t.destination === 'west');
+    if (west?.material === 'ore' && firstWestOre < 0) firstWestOre = s.time;
+    if (s.loaders.west.waste === 0 && wasteDoneAt < 0) wasteDoneAt = s.time;
+  }
+  assert.ok(wasteDoneAt > 0 && firstWestOre >= wasteDoneAt);
+  assert.ok(s.wasteReceived > 0);
+});
+
+test('routing picks the fastest open route and honours the avoid-cut rule', () => {
+  const roads = defaultRoads();
+  assert.deepEqual(findRoute('pit-junction', 'crusher', roads, false)?.map((l) => l.seg), ['narrow-cut', 'crusher-approach']);
+  assert.deepEqual(findRoute('pit-junction', 'crusher', roads, true)?.map((l) => l.seg), ['ring-south', 'ring-east']);
+  roads['narrow-cut'].open = false;
+  roads['ring-south'].open = false;
+  assert.equal(findRoute('pit-junction', 'crusher', roads, false), null);
+});
+
+test('drawn road curves have exactly the configured lengths and meet their nodes', () => {
+  for (const seg of segments) {
+    const [min, max] = lengthLimits(seg);
+    for (const length of [min, seg.defaultLength, max]) {
+      const table = segmentTable(seg.id, length);
+      let arc = 0;
+      for (let i = 1; i < table.points.length; i++) arc += Math.hypot(table.points[i].x - table.points[i - 1].x, table.points[i].z - table.points[i - 1].z);
+      assert.ok(Math.abs(arc - length) / length < 0.01, `${seg.id} at ${length} m drew ${arc.toFixed(1)} m`);
+      assert.ok(Math.hypot(table.points[0].x - nodes[seg.from].x, table.points[0].z - nodes[seg.from].z) < 1e-6);
+      assert.ok(Math.hypot(table.points.at(-1)!.x - nodes[seg.to].x, table.points.at(-1)!.z - nodes[seg.to].z) < 1e-6);
+    }
   }
 });
 
-test('throughput is based on completed unloads and a rolling ten-minute ledger', () => {
-  assert.equal(metrics(advance(createRun(defaultConfig), 10)).production, 0);
-  const end = advance(createRun(defaultConfig), 1200);
-  assert.ok(end.delivered > 0);
-  assert.equal(metrics(end).production, end.deliveries.reduce((sum, delivery) => sum + delivery.tonnes, 0) * 6);
-  assert.ok(end.deliveries.every((delivery) => delivery.time > end.time - 600));
-});
-
-test('rain on clay increases wetness and reduces modeled haul speed', () => {
-  const dry = advance(createRun({ ...defaultConfig, surface: 'clay' }), 1200);
-  const wet = advance(createRun({ ...defaultConfig, surface: 'clay', rainfall: 40, drainage: 5 }), 1200);
-  assert.ok(wet.wetness > dry.wetness);
-  assert.ok(effectiveSpeed(wet) < effectiveSpeed(dry));
-  assert.ok(wet.events.some((event) => event.kind === 'environment'));
-});
-
-test('structural changes require restart while weather can change in a run', () => {
-  const initial = createRun(defaultConfig);
-  assert.equal(requiresRestart(defaultConfig, { ...defaultConfig, fleetSize: 6 }), true);
-  assert.throws(() => applyConfig(initial, { ...defaultConfig, fleetSize: 6 }), /new run/);
-  const changed = applyConfig(initial, { ...defaultConfig, rainfall: 25 });
-  assert.equal(changed.config.rainfall, 25);
-  assert.equal(changed.events.at(-1)?.kind, 'intervention');
-});
-
-test('road treatment cannot worsen an already smooth dry road', () => {
-  const initial = { ...createRun({ ...defaultConfig, roughness: 0 }), wetness: 0 };
-  const treated = gradeRoad(initial);
-  assert.equal(treated.config.roughness, 0);
-  assert.equal(treated.wetness, 0);
-});
-
-test('bounded human observations retain unique event identities', () => {
-  let state = createRun(defaultConfig);
-  for (let i = 0; i < 200; i++) state = addNote(state, `Observation ${i}`);
-  assert.equal(state.events.length, 160);
-  assert.equal(new Set(state.events.map((event) => event.id)).size, 160);
-  assert.equal(addNote(state, '   '), state);
-  assert.equal(addNote(state, 'x'.repeat(500)).events.at(-1)?.detail.length, 400);
-});
-
-test('recorded history can be scrubbed backwards without resimulation', () => {
-  const first = createRun(defaultConfig);
-  const middle = advance(first, 120);
-  const last = advance(middle, 120);
-  const frames = [first, middle, last];
-  assert.equal(sampleFrame(frames, 999), last);
-  assert.equal(sampleFrame(frames, 121), middle);
-  assert.equal(sampleFrame(frames, -10), first);
-  assert.equal(sampleFrame(frames, NaN), first);
-  assert.equal(step(advance(first, MAX_SECONDS + 100)).time, MAX_SECONDS);
-});
-
-test('scenario import validates configuration rather than trusting JSON', () => {
-  const document = { version: 1, kind: 'cat-track-scenario', config: defaultConfig };
+test('scenario files are validated, not trusted', () => {
+  const document = { version: 2, kind: 'cat-track-quarry-scenario', config: defaultConfig };
   assert.deepEqual(parseScenario(JSON.stringify(document)), defaultConfig);
+  assert.throws(() => parseScenario(JSON.stringify({ version: 1, kind: 'cat-track-scenario', config: {} })), /earlier single-loop simulator/);
   assert.throws(() => parseScenario('{}'), /not a supported/);
-  assert.throws(() => validateConfig({ ...defaultConfig, fleetSize: 2.5 }), /whole number/);
-  assert.throws(() => validateConfig({ ...defaultConfig, rainfall: 1000 }), /between/);
-  assert.throws(() => validateConfig({ ...defaultConfig, roadLength: NaN }), /between/);
+  assert.throws(() => parseScenario(JSON.stringify({ ...document, config: { ...defaultConfig, northTrucks: 7 } })), /cannot exceed/);
+  assert.throws(() => parseScenario(JSON.stringify({ ...document, config: { ...defaultConfig, bufferCapacity: 20, payload: 30 } })), /between|at least one full payload/);
+  const roads = defaultRoads(); roads['narrow-cut'].length = 50;
+  assert.throws(() => parseScenario(JSON.stringify({ ...document, config: { ...defaultConfig, roads } })), /Narrow cut length must be between/);
 });
 
-test('the 3D route closes and maintains approximately equal physical step distance', () => {
-  for (const length of [400, 800, 1600]) {
-    assert.deepEqual(routePoint(0, length), routePoint(length, length));
-    for (let distance = 0; distance < length; distance += 5) {
-      const first = routePoint(distance, length), next = routePoint(distance + 1, length);
-      assert.ok(Math.abs(Math.hypot(next.x - first.x, next.z - first.z) - 1) < .02);
-    }
-  }
+test('condition changes are recorded in plain language and job changes need a new run', () => {
+  const changed = applyConfig(createRun(defaultConfig), config({ roads: withRoads({ 'narrow-cut': { open: false } }), northTrucks: 2 }));
+  assert.match(changed.events.at(-1)!.detail, /Narrow cut: open → closed/);
+  assert.match(changed.events.at(-1)!.detail, /Trucks on North pit: 3 trucks → 2 trucks/);
+  assert.throws(() => applyConfig(createRun(defaultConfig), config({ target: 3000 })), /new run/);
+  assert.ok(diffConfig(defaultConfig, config({ roads: withRoads({ 'ring-east': { length: 600 } }) }))[0].structural);
+});
+
+test('metrics summarise the job honestly', () => {
+  const s = advance(createRun(defaultConfig), 3600);
+  const m = metrics(s);
+  assert.equal(m.processed, s.crusher.processed);
+  assert.ok(m.processRate <= defaultConfig.crusherRate + 1e-6);
+  assert.equal(m.target, defaultConfig.target);
+  assert.ok(segmentById['narrow-cut'].narrow);
+});
+
+test('moving trucks between faces takes effect at each truck’s next dispatch', () => {
+  let s = advance(createRun(defaultConfig), 900);
+  const loadingNorth = s.trucks.filter((t) => t.assignment === 'north').length;
+  assert.equal(loadingNorth, 3);
+  s = applyConfig(s, config({ northTrucks: 0 }));
+  const cyclesAtChange = new Map(s.trucks.map((t) => [t.id, t.cycles]));
+  s = advance(s, 2400);
+  for (const t of s.trucks) if (t.cycles > cyclesAtChange.get(t.id)! + 1) assert.equal(t.assignment, 'west', `${t.id} moved to West face after its next dispatch`);
+  assert.ok(s.trucks.every((t) => t.assignment === 'west'));
 });

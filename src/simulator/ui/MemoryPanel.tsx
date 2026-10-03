@@ -1,21 +1,35 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, BookmarkPlus, Check, Copy, History, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
-import { metrics, sampleFrame } from '../engine';
-import { duration, MAX_SECONDS } from '../model';
+import { ArrowLeftRight, BookmarkPlus, Check, Copy, History, Info, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
+import { metrics } from '../engine';
+import { duration, simClock } from '../model';
 import type { SimConfig, SimState } from '../model';
+import { stateAt } from '../recording';
 import { MAX_RUNS } from '../storage';
-import type { SavedRun, StoredRun } from '../storage';
+import type { LegacyRun, RunSummary, SavedRun, StoredRun } from '../storage';
 import type { Mode } from '../useSimulator';
 import { fmt, signed, Sparkline } from './primitives';
 
 /** Plain, inspectable similarity rules. No learned model, score, or prediction. */
 export function conditionMatches(a: SimConfig, b: SimConfig) {
   return {
-    rain: Math.abs(a.rainfall - b.rainfall) <= 5,
-    surface: a.surface === b.surface,
-    restriction: a.bottleneck === b.bottleneck,
     fleet: Math.abs(a.fleetSize - b.fleetSize) <= 1,
+    cut: a.roads['narrow-cut'].open === b.roads['narrow-cut'].open,
+    routing: a.routing === b.routing,
+    rain: Math.abs(a.rainfall - b.rainfall) <= 5,
   };
+}
+
+/** Settings in effect when the run was saved: the last applied change, or the starting settings. */
+export function finalConfig(run: StoredRun): SimConfig {
+  for (let i = run.actions.length - 1; i >= 0; i--) { const a = run.actions[i]; if (a.kind === 'config') return a.config; }
+  return run.config;
+}
+
+export function outcomeLabel(s: RunSummary, config: SimConfig) {
+  if (s.status === 'complete') return `Target met at ${simClock(s.duration, config)}`;
+  if (s.status === 'deadline') return `Ended at ${Math.round(s.processed / s.target * 100)}% of target`;
+  if (s.status === 'exhausted') return 'Material ran out';
+  return `In progress at +${duration(s.duration)}`;
 }
 
 function RunName({ run, onRename }: { run: StoredRun; onRename: (id: string, name: string) => void }) {
@@ -30,28 +44,30 @@ function RunName({ run, onRename }: { run: StoredRun; onRename: (id: string, nam
 }
 
 function Comparison({ frame, baseline, onClear }: { frame: SimState; baseline: SavedRun; onClear: () => void }) {
-  const end = baseline.frames.at(-1)!;
+  const end = baseline.recording.end;
   const at = Math.min(frame.time, end.time);
-  const theirs = sampleFrame(baseline.frames, at);
+  const theirs = stateAt(baseline.recording, at);
   const ours = metrics(frame), past = metrics(theirs);
-  const rows: [string, number, number, number, string][] = [
-    ['Production', ours.production, past.production, 0, ' t/hr'],
-    ['Delivered', frame.delivered, theirs.delivered, 0, ' t'],
-    ['Loader busy', ours.utilization, past.utilization, 0, '%'],
-    ['Road queue', ours.roadQueue, past.roadQueue, 0, ''],
-    ['Surface wetness', frame.wetness * 100, theirs.wetness * 100, 0, '%'],
+  const sameTarget = baseline.config.target === frame.config.target && baseline.config.shiftHours === frame.config.shiftHours;
+  const rows: [string, number, number, string, boolean][] = [
+    ['Processed', ours.processed, past.processed, ' t', false],
+    ['Delivered raw', ours.delivered, past.delivered, ' t', false],
+    ['To waste dump', ours.waste, past.waste, ' t', false],
+    ['Crusher buffer', ours.buffer, past.buffer, ' t', false],
+    ['Trucks waiting or blocked', ours.queue.loader + ours.queue.crusher + ours.queue.waste + ours.queue.road + ours.queue.blocked, past.queue.loader + past.queue.crusher + past.queue.waste + past.queue.road + past.queue.blocked, '', true],
   ];
   return <section className="compare">
     <div className="compare-head">
       <span><ArrowLeftRight size={15} />Comparing with <strong>{baseline.name}</strong></span>
       <button className="icon-btn" aria-label="Stop comparing" onClick={onClear}><X size={15} /></button>
     </div>
-    <p className="compare-note">{frame.time > end.time ? `The saved run ends at +${duration(end.time)}; showing its final second.` : `Both runs at +${duration(at)} elapsed.`}</p>
+    <p className="compare-note">{frame.time > end.time ? `The saved run ends at +${duration(end.time)}; showing its final second against +${duration(frame.time)} here.` : `Both runs at +${duration(at)} elapsed.`}</p>
+    {!sameTarget && <p className="compare-warn"><Info size={13} />Different job: {fmt(baseline.config.target)} t in {baseline.config.shiftHours} h vs {fmt(frame.config.target)} t in {frame.config.shiftHours} h. Compare tonnes, not progress.</p>}
     <table>
       <thead><tr><th /><th>Viewing</th><th>Memory</th><th>Difference</th></tr></thead>
-      <tbody>{rows.map(([label, a, b, digits, unit]) => <tr key={label}>
-        <th scope="row">{label}</th><td>{fmt(a, digits)}{unit}</td><td>{fmt(b, digits)}{unit}</td>
-        <td className={Math.abs(a - b) < 0.5 ? 'flat' : a > b ? 'up' : 'down'}>{signed(a - b, digits, unit)}</td>
+      <tbody>{rows.map(([label, a, b, unit, invert]) => <tr key={label}>
+        <th scope="row">{label}</th><td>{fmt(a)}{unit}</td><td>{fmt(b)}{unit}</td>
+        <td className={Math.abs(a - b) < 0.5 ? 'flat' : (a > b) !== invert ? 'up' : 'down'}>{signed(a - b, 0, unit)}</td>
       </tr>)}</tbody>
     </table>
     <p className="fineprint">Recorded outcomes under each run’s own settings. A difference shows what happened, not why.</p>
@@ -60,6 +76,7 @@ function Comparison({ frame, baseline, onClear }: { frame: SimState; baseline: S
 
 interface Props {
   stored: StoredRun[];
+  legacy: LegacyRun[];
   live: SimState;
   frame: SimState;
   mode: Mode;
@@ -72,21 +89,23 @@ interface Props {
   onOpen: (id: string) => void;
   onClose: () => void;
   onRemove: (run: StoredRun) => void;
+  onRemoveLegacy: (run: LegacyRun) => void;
   onRename: (id: string, name: string) => void;
   onBaseline: (id: string | null) => void;
   onUseConditions: (config: SimConfig, name: string) => void;
 }
 
-export const MemoryPanel = memo(function MemoryPanel({ stored, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRename, onBaseline, onUseConditions }: Props) {
+export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, frame, mode, memory, unsaved, linkedId, baseline, baselineId, onSave, onOpen, onClose, onRemove, onRemoveLegacy, onRename, onBaseline, onUseConditions }: Props) {
   const linked = stored.find((r) => r.id === linkedId);
   const [name, setName] = useState(linked?.name ?? live.config.name);
   useEffect(() => setName(linked?.name ?? live.config.name), [linked?.name, live.config.name]);
   const notes = live.events.filter((e) => e.kind === 'note').length;
+  const m = metrics(live);
   const closest = useMemo(() => {
     if (stored.length < 2) return null;
     let best: { id: string; count: number } | null = null;
     for (const run of stored) {
-      const count = Object.values(conditionMatches(run.configs.at(-1)!, live.config)).filter(Boolean).length;
+      const count = Object.values(conditionMatches(finalConfig(run), live.config)).filter(Boolean).length;
       if (count >= 3 && (!best || count > best.count)) best = { id: run.id, count };
     }
     return best?.id ?? null;
@@ -95,13 +114,13 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, live, frame, mode
   return <div className="panel-body memory">
     <header className="panel-intro">
       <h2>Memory</h2>
-      <p>Save runs on this device. Replay them, annotate what you learned, and compare outcomes.</p>
+      <p>Save runs on this device. Replay them exactly, annotate what you learned, and compare outcomes.</p>
     </header>
 
     <section className={`save-card ${unsaved ? 'is-unsaved' : ''}`}>
       <div className="save-card-head">
         <span className="dot" aria-hidden="true" />
-        <div><strong>Live run</strong><small>+{duration(live.time)} of {duration(MAX_SECONDS)} · {notes} note{notes === 1 ? '' : 's'} · {live.time < 1 ? 'not started' : unsaved ? (linked ? 'changes since last save' : 'not saved yet') : 'saved'}</small></div>
+        <div><strong>Live run</strong><small>{fmt(m.processed)} / {fmt(m.target)} t processed · +{duration(live.time)} · {notes} note{notes === 1 ? '' : 's'} · {live.time < 1 ? 'not started' : unsaved ? (linked ? 'changes since last save' : 'not saved yet') : 'saved'}</small></div>
       </div>
       <label className="label" htmlFor="memory-name">Memory name</label>
       <input id="memory-name" className="text-input" value={name} maxLength={70} onChange={(e) => setName(e.target.value)} />
@@ -120,45 +139,56 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, live, frame, mode
     {stored.length === 0 && <div className="empty">
       <History size={28} strokeWidth={1.5} />
       <strong>Your first memory starts here</strong>
-      <p>Run a dry baseline and save it. Then add rain or a road restriction, save again, and compare what happened.</p>
+      <p>Run the standard shift and save it. Then close the narrow cut or add rain, save again, and compare what happened.</p>
     </div>}
 
     <ul className="runs">
       {stored.map((run) => {
-        const config = run.configs.at(-1)!;
+        const config = finalConfig(run);
         const match = conditionMatches(config, live.config);
-        const average = run.summary.duration ? run.summary.delivered / run.summary.duration * 3600 : 0;
         const isOpen = memory?.id === run.id && mode === 'memory';
         const isBaseline = baselineId === run.id;
+        const s = run.summary;
         return <li key={run.id} className={`run ${isOpen ? 'is-open' : ''} ${isBaseline ? 'is-baseline' : ''}`}>
           <div className="run-top">
             <RunName run={run} onRename={onRename} />
-            <small>{new Date(run.savedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · +{duration(run.summary.duration)}{run.id === linkedId ? ' · live run' : ''}</small>
+            <small>{new Date(run.savedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · +{duration(s.duration)}{run.id === linkedId ? ' · live run' : ''} · simulated</small>
           </div>
-          {closest === run.id && <p className="similar" title="Compared by rainfall (±5 mm/hr), road surface, road restriction, and fleet size (±1 truck). A settings match, not a prediction."><Sparkles size={13} />Closest conditions to your live run</p>}
+          <p className={`outcome ${s.status}`}>{outcomeLabel(s, config)}</p>
+          {closest === run.id && <p className="similar" title="Compared by fleet size (±1 truck), narrow cut open or closed, routing rule, and rainfall (±5 mm/hr), using the settings in effect at the end of each run. A settings match, not a prediction."><Sparkles size={13} />Closest settings to your live run</p>}
           <div className="tags">
             <span className={match.fleet ? 'tag match' : 'tag'}>{config.fleetSize} trucks</span>
+            <span className={match.cut ? 'tag match' : 'tag'}>Cut {config.roads['narrow-cut'].open ? 'open' : 'closed'}</span>
+            <span className={match.routing ? 'tag match' : 'tag'}>{config.routing === 'avoid-cut' ? 'Avoiding cut' : 'Fastest route'}</span>
             <span className={match.rain ? 'tag match' : 'tag'}>{config.rainfall ? `Rain ${config.rainfall} mm/hr` : 'Dry'}</span>
-            <span className={match.surface ? 'tag match' : 'tag'}>{config.surface === 'clay' ? 'Clay' : 'Gravel'}</span>
-            <span className={match.restriction ? 'tag match' : 'tag'}>{config.bottleneck ? 'Restricted' : 'Open road'}</span>
-            {run.configs.length > 1 && <span className="tag">{run.configs.length - 1} change{run.configs.length > 2 ? 's' : ''}</span>}
+            {s.interventions > 0 && <span className="tag">{s.interventions} intervention{s.interventions > 1 ? 's' : ''}</span>}
           </div>
           <div className="run-stats">
-            <div><strong>{fmt(run.summary.delivered)}</strong><small>tonnes</small></div>
-            <div><strong>{fmt(average)}</strong><small>avg t/hr</small></div>
-            <div><strong>{run.summary.peakRoadQueue}</strong><small>peak queue</small></div>
-            <div><strong>{run.summary.notes}</strong><small>notes</small></div>
-            <Sparkline className="run-spark" values={run.series.map((p) => p[1])} width={260} height={34} />
+            <div><strong>{fmt(s.processed)}</strong><small>/ {fmt(s.target)} t</small></div>
+            <div><strong>{fmt(s.delivered)}</strong><small>delivered</small></div>
+            <div><strong>{fmt(s.waste)}</strong><small>to waste</small></div>
+            <div><strong>{s.notes}</strong><small>notes</small></div>
+            <Sparkline className="run-spark" values={run.series.map((p) => p[1])} max={s.target} width={260} height={34} />
           </div>
           <div className="run-actions">
             {isOpen ? <button className="btn small primary" onClick={onClose}><X size={13} />Close</button> : <button className="btn small primary" onClick={() => onOpen(run.id)}><Play size={13} />Replay</button>}
             <button className={`btn small ${isBaseline ? 'is-on' : 'quiet'}`} aria-pressed={isBaseline} onClick={() => onBaseline(isBaseline ? null : run.id)}><ArrowLeftRight size={13} />{isBaseline ? 'Comparing' : 'Compare'}</button>
-            <button className="btn small quiet" onClick={() => onUseConditions(run.configs[0], run.name)} title="Load this memory's starting conditions into the editor"><Copy size={13} />Reuse</button>
+            <button className="btn small quiet" onClick={() => onUseConditions(run.config, run.name)} title="Load this memory's starting settings into the editor"><Copy size={13} />Reuse</button>
             <button className="icon-btn danger" aria-label={`Delete ${run.name}`} onClick={() => onRemove(run)}><Trash2 size={14} /></button>
           </div>
         </li>;
       })}
     </ul>
-    {stored.length > 0 && <p className="fineprint">Memories are stored in this browser only. Replays keep a recorded snapshot every 5 simulated seconds; machine motion between snapshots is interpolated.</p>}
+
+    {legacy.length > 0 && <section className="legacy">
+      <div className="group-title"><span>Earlier single-loop memories</span><span className="count">{legacy.length}</span></div>
+      <p className="fineprint">Saved with the previous simulator (tag <code>simulator-v1</code>), which modeled one haul loop with no crusher or job target. Their data is kept unchanged; they can’t be replayed or compared with quarry runs here.</p>
+      <ul className="runs">{legacy.map((run) => <li key={run.id} className="run legacy-run">
+        <div className="run-top"><h3><span>{run.name}</span></h3><small>{new Date(run.savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · +{duration(run.duration)} · {fmt(run.delivered)} t delivered · {run.notes} notes</small></div>
+        <div className="run-actions"><button className="icon-btn danger" aria-label={`Delete ${run.name}`} onClick={() => onRemoveLegacy(run)}><Trash2 size={14} /></button></div>
+      </li>)}</ul>
+    </section>}
+
+    {stored.length > 0 && <p className="fineprint">Tags show the settings in effect at the end of each run; Reuse loads its starting settings. Memories are stored in this browser only and are simulated results, not observed site records. Each replay is rebuilt exactly from the saved starting settings and recorded actions.</p>}
   </div>;
 });

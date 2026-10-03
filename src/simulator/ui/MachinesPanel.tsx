@@ -1,10 +1,12 @@
 import { memo, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Activity, CloudRain, Crosshair, Flag, MessageSquarePlus, PenLine, Pickaxe, SlidersHorizontal } from 'lucide-react';
+import { Activity, CloudRain, Crosshair, Factory, Flag, MessageSquarePlus, Mountain, PenLine, Pickaxe, SlidersHorizontal } from 'lucide-react';
 import { metrics } from '../engine';
-import { simClock } from '../model';
+import { duration, simClock } from '../model';
 import type { EventKind, SimEvent, SimState } from '../model';
-import { phaseColor, phaseLabels } from '../phases';
+import { phaseColor, phaseLabels, truckTask } from '../phases';
+import { nodes } from '../site';
+import type { LoaderId } from '../site';
 import type { Mode } from '../useSimulator';
 import { fmt } from './primitives';
 
@@ -21,7 +23,7 @@ export const EventJournal = memo(function EventJournal({ events, frame, onSeek }
   const [filter, setFilter] = useState<Filter>('all');
   const now = frame.time;
   const list = useMemo(() => [...events].reverse().filter((e) =>
-    filter === 'all' || e.kind === filter || (filter === 'alerts' && (e.kind === 'environment' || /queue|Branched/.test(e.title)))), [events, filter]);
+    filter === 'all' || e.kind === filter || (filter === 'alerts' && (e.kind === 'environment' || /queue|Branched|buffer|route|stalled|exhausted|Road/.test(e.title)))), [events, filter]);
   return <section className="journal" aria-label="Event memory">
     <div className="group-title"><span>Event memory</span><span className="count">{events.length}</span></div>
     <div className="chips" role="tablist" aria-label="Filter events">
@@ -62,26 +64,50 @@ interface Props {
 export const MachinesPanel = memo(function MachinesPanel({ frame, events, mode, selected, follow, onSelect, onFollow, onNote, onSeek }: Props) {
   const [note, setNote] = useState('');
   const m = metrics(frame);
-  const loading = frame.trucks.find((t) => t.phase === 'loading');
+  const c = frame.config;
   const counts = frame.trucks.reduce<Record<string, number>>((acc, t) => { acc[t.phase] = (acc[t.phase] ?? 0) + 1; return acc; }, {});
   const submit = () => { if (note.trim()) { onNote(note); setNote(''); } };
   const at = simClock(frame.time, frame.config);
+  const face = (id: LoaderId) => {
+    const l = frame.loaders[id];
+    const start = id === 'north' ? c.northOre + c.northWaste : c.westOre + c.westWaste;
+    const left = l.ore + l.waste + l.reserved;
+    const loading = l.loading ? frame.trucks.find((t) => t.id === l.loading) : null;
+    return <div className="site-row" key={id}>
+      <span className="loader-icon"><Pickaxe size={16} /></span>
+      <span className="site-main">
+        <strong>{nodes[id].label} <small>· loader {fmt(id === 'north' ? c.northRate : c.westRate)} t/hr</small></strong>
+        <small>{l.exhausted ? 'Face exhausted' : loading ? `Loading ${loading.id}: ${fmt(loading.payload, 1)} t ${loading.material === 'waste' ? 'unsuitable' : 'ore'}` : 'Waiting for a truck'}{l.waste > 0 ? ` · ${fmt(l.waste)} t unsuitable to strip first` : ''}</small>
+        <span className="bar" aria-label={`${fmt(left)} of ${fmt(start)} tonnes remaining`}><span style={{ width: `${start ? left / start * 100 : 0}%` }} /></span>
+      </span>
+      <span className="site-figure"><strong>{fmt(left)}</strong><small>t left</small></span>
+    </div>;
+  };
 
   return <div className="panel-body machines">
     <header className="panel-intro">
-      <h2>Machines</h2>
-      <p>Telemetry generated every simulated second. Select a truck to find it on site.</p>
+      <h2>Site &amp; machines</h2>
+      <p>Every value is generated each simulated second. Select a truck to find it on site.</p>
     </header>
 
-    <div className="phase-summary" aria-label="Fleet status">
-      {(['hauling', 'returning', 'loading', 'waiting', 'road-queue', 'dumping'] as const).filter((p) => counts[p]).map((phase) =>
-        <span key={phase} className="phase-pill" style={{ '--phase': phaseColor[phase] } as CSSProperties}><i />{counts[phase]} {phaseLabels[phase].toLowerCase()}</span>)}
+    <div className="site-row crusher">
+      <span className="loader-icon"><Factory size={16} /></span>
+      <span className="site-main">
+        <strong>Primary crusher <small>· {fmt(c.crusherRate)} t/hr capacity</small></strong>
+        <small>{fmt(m.processed)} t processed · {fmt(m.delivered)} t delivered · {frame.crusher.unloading ? `${frame.crusher.unloading} tipping` : m.queue.crusher ? `${m.queue.crusher} waiting to tip` : 'pocket free'}</small>
+        <span className="bar buffer" aria-label={`Buffer ${fmt(frame.crusher.buffer)} of ${c.bufferCapacity} tonnes`}><span style={{ width: `${frame.crusher.buffer / c.bufferCapacity * 100}%` }} /></span>
+      </span>
+      <span className="site-figure"><strong>{fmt(frame.crusher.buffer)}</strong><small>/ {c.bufferCapacity} t buffer</small></span>
+    </div>
+    {face('north')}{face('west')}
+    <div className="site-row">
+      <span className="loader-icon"><Mountain size={16} /></span>
+      <span className="site-main"><strong>Waste dump</strong><small>{fmt(m.waste)} t of unsuitable material received · two tipping bays</small></span>
     </div>
 
-    <div className="loader-row">
-      <span className="loader-icon"><Pickaxe size={16} /></span>
-      <span><strong>E-01 · Excavator</strong><small>{loading ? `Loading ${loading.id} · ${fmt(loading.payload, 1)} of ${frame.config.truckCapacity} t` : m.loadingQueue ? 'Between trucks' : 'Idle, waiting for a truck'}</small></span>
-      <span className="loader-util"><strong>{fmt(m.utilization)}%</strong><small>busy</small></span>
+    <div className="phase-summary" aria-label="Fleet status">
+      {(['hauling', 'returning', 'loading', 'approaching', 'waiting-unload', 'unloading', 'unassigned'] as const).filter((p) => counts[p]).map((phase) =>
+        <span key={phase} className="phase-pill" style={{ '--phase': phaseColor[phase] } as CSSProperties}><i />{counts[phase]} {phaseLabels[phase].toLowerCase()}</span>)}
     </div>
 
     <ul className="fleet">
@@ -92,21 +118,24 @@ export const MachinesPanel = memo(function MachinesPanel({ frame, events, mode, 
             <span className="truck-id"><i />{truck.id}</span>
             <span className="truck-phase">{phaseLabels[truck.phase]}</span>
             <span className="truck-speed">{fmt(truck.speed, 1)}<small> km/h</small></span>
-            <span className="payload" aria-label={`Payload ${fmt(truck.payload, 1)} of ${frame.config.truckCapacity} tonnes`}><span style={{ width: `${truck.payload / frame.config.truckCapacity * 100}%` }} /></span>
+            <span className="truck-task">{truckTask(truck)}</span>
+            <span className={`payload ${truck.material === 'waste' ? 'waste' : ''}`} aria-label={`Payload ${fmt(truck.payload, 1)} of ${c.payload} tonnes`}><span style={{ width: `${truck.payload / c.payload * 100}%` }} /></span>
           </button>
           {isSelected && <div className="truck-detail">
             <dl>
-              <div><dt>Payload</dt><dd>{fmt(truck.payload, 1)} t</dd></div>
-              <div><dt>Cycles</dt><dd>{truck.cycles}</dd></div>
-              <div><dt>Engine temp.</dt><dd>{fmt(truck.temperature)} °C</dd></div>
-              <div><dt>Fuel used</dt><dd>{fmt(truck.fuelUsed, 1)} L</dd></div>
+              <div><dt>Payload</dt><dd>{fmt(truck.payload, 1)} t {truck.material === 'waste' ? 'unsuitable' : truck.material ?? ''}</dd></div>
+              <div><dt>Loads tipped</dt><dd>{truck.cycles}</dd></div>
+              <div><dt>Assigned face</dt><dd>{truck.assignment ? nodes[truck.assignment].label : '—'}</dd></div>
+              <div><dt>Time moving</dt><dd>{duration(truck.loadedSeconds + truck.emptySeconds)}</dd></div>
+              <div><dt>Time waiting</dt><dd>{duration(truck.waitingSeconds)}</dd></div>
+              <div><dt>Fuel (illustrative)</dt><dd>{fmt(truck.fuelUsed, 1)} L</dd></div>
             </dl>
             <button className={`btn small ${follow ? 'primary' : 'quiet'}`} onClick={() => onFollow(!follow)}><Crosshair size={14} />{follow ? 'Following in 3D' : 'Follow in 3D'}</button>
           </div>}
         </li>;
       })}
     </ul>
-    <p className="fineprint">Fuel and temperature are illustrative model outputs.</p>
+    <p className="fineprint">Fuel and temperature are illustrative model outputs, not measurements.</p>
 
     <form className="composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <label htmlFor="observation"><MessageSquarePlus size={15} />{mode === 'memory' ? 'Annotate this memory' : 'Record an observation'}</label>

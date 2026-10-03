@@ -1,23 +1,24 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
 import { BookmarkPlus, ChevronsRight, Pause, Play, RotateCcw } from 'lucide-react';
-import { duration, MAX_SECONDS, simClock } from '../model';
+import { duration, shiftSeconds, simClock } from '../model';
 import type { SimConfig, SimEvent, SimState } from '../model';
 import type { Mode, SeriesPoint } from '../useSimulator';
 import { fmt } from './primitives';
 
-const SPEEDS = [1, 10, 30, 60, 120];
+const SPEEDS = [1, 10, 30, 60, 120, 240];
 const W = 1000, H = 100;
-const pinned = (e: SimEvent) => e.kind !== 'operation' || /queue|Branched/.test(e.title);
+const pinned = (e: SimEvent) => e.kind !== 'operation' || /queue|Branched|stalled|route|exhausted|target|Shift ended|buffer/i.test(e.title);
 
-function paths(series: SeriesPoint[], until: number, top: number) {
+function paths(series: SeriesPoint[], until: number, top: number, total: number) {
   const points = series.filter(([t]) => t <= until);
-  if (points.length < 2) return { area: '', line: '', wet: '' };
-  const x = (t: number) => (t / MAX_SECONDS * W).toFixed(1);
+  if (points.length < 2) return { area: '', line: '', delivered: '', wet: '' };
+  const x = (t: number) => (t / total * W).toFixed(1);
   const y = (v: number) => (H - 4 - v / top * (H - 14)).toFixed(1);
   const line = points.map(([t, p], i) => `${i ? 'L' : 'M'}${x(t)},${y(p)}`).join(' ');
-  const wet = points.map(([t, , w], i) => `${i ? 'L' : 'M'}${x(t)},${(H - 4 - w * (H - 14)).toFixed(1)}`).join(' ');
-  return { area: `${line} L${x(points.at(-1)![0])},${H} L${x(points[0][0])},${H} Z`, line, wet };
+  const delivered = points.map(([t, , d], i) => `${i ? 'L' : 'M'}${x(t)},${y(d)}`).join(' ');
+  const wet = points.map(([t, , , w], i) => `${i ? 'L' : 'M'}${x(t)},${(H - 4 - w * (H - 14)).toFixed(1)}`).join(' ');
+  return { area: `${line} L${x(points.at(-1)![0])},${H} L${x(points[0][0])},${H} Z`, line, delivered, wet };
 }
 
 interface Props {
@@ -53,24 +54,25 @@ export const Timeline = memo(function Timeline({ frame, config, mode, edge, play
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  const total = shiftSeconds(config);
   const top = useMemo(() => {
-    const peak = Math.max(200, ...series.map((p) => p[1]), ...(baseline ?? []).map((p) => p[1]));
+    const peak = Math.max(config.target * 1.08, ...series.map((p) => p[2]), ...(baseline ?? []).map((p) => p[1]));
     return Math.ceil(peak / 100) * 100;
     // The live series grows in place; seriesLength is the signal that it changed.
-  }, [series, seriesLength, baseline]);
-  const chart = useMemo(() => paths(series, edge, top), [series, seriesLength, edge, top]);
-  const base = useMemo(() => baseline ? paths(baseline, MAX_SECONDS, top) : null, [baseline, top]);
+  }, [series, seriesLength, baseline, config.target]);
+  const chart = useMemo(() => paths(series, edge, top, total), [series, seriesLength, edge, top, total]);
+  const base = useMemo(() => baseline ? paths(baseline, total, top, total) : null, [baseline, top, total]);
   const pins = useMemo(() => {
     // Group events that would overlap at the current track width (about 18 px per pin).
-    const bucket = Math.max(30, Math.ceil(18 * MAX_SECONDS / Math.max(120, width)));
+    const bucket = Math.max(30, Math.ceil(18 * total / Math.max(120, width)));
     const buckets = new Map<number, SimEvent[]>();
     for (const e of events) if (pinned(e) && e.time > 0) {
       const key = Math.round(e.time / bucket);
       buckets.set(key, [...(buckets.get(key) ?? []), e]);
     }
     return [...buckets.values()];
-  }, [events, width]);
-  const at = (time: number) => `${time / MAX_SECONDS * 100}%`;
+  }, [events, width, total]);
+  const at = (time: number) => `${Math.min(100, time / total * 100)}%`;
   const hoverPoint = hover ? series.reduce<SeriesPoint | null>((best, p) => !best || Math.abs(p[0] - hover.time) < Math.abs(best[0] - hover.time) ? p : best, null) : null;
   const status = mode === 'memory' ? 'Saved memory' : mode === 'history' ? 'Recorded history' : playing ? 'Live' : frame.time ? 'Paused' : 'Ready';
 
@@ -78,7 +80,7 @@ export const Timeline = memo(function Timeline({ frame, config, mode, edge, play
     const box = track.current?.getBoundingClientRect();
     if (!box) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
-    setHover({ x: ratio * box.width, time: Math.min(edge, Math.round(ratio * MAX_SECONDS)) });
+    setHover({ x: ratio * box.width, time: Math.min(edge, Math.round(ratio * total)) });
   };
 
   return <section className={`timeline mode-${mode}`} aria-label="Playback and recorded history">
@@ -119,7 +121,9 @@ export const Timeline = memo(function Timeline({ frame, config, mode, edge, play
           <defs><linearGradient id="prod-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style={{ stopColor: 'var(--amber)', stopOpacity: 0.42 }} /><stop offset="1" style={{ stopColor: 'var(--amber)', stopOpacity: 0.02 }} /></linearGradient></defs>
           {[0.25, 0.5, 0.75].map((g) => <line key={g} x1={g * W} x2={g * W} y1="0" y2={H} className="grid" />)}
           {base && <path d={base.line} className="baseline-line" vectorEffect="non-scaling-stroke" />}
+          <line x1="0" x2={W} y1={(H - 4 - config.target / top * (H - 14)).toFixed(1)} y2={(H - 4 - config.target / top * (H - 14)).toFixed(1)} className="target-line" vectorEffect="non-scaling-stroke" />
           <path d={chart.area} fill="url(#prod-fill)" />
+          <path d={chart.delivered} className="delivered-line" vectorEffect="non-scaling-stroke" />
           <path d={chart.wet} className="wet-line" vectorEffect="non-scaling-stroke" />
           <path d={chart.line} className="prod-line" vectorEffect="non-scaling-stroke" />
         </svg>
@@ -128,9 +132,9 @@ export const Timeline = memo(function Timeline({ frame, config, mode, edge, play
         <div className="head" aria-hidden="true"><i /></div>
         {hover && hoverPoint && <div className="hover" style={{ left: hover.x }} aria-hidden="true">
           <strong>{simClock(hover.time, config)}</strong>
-          <span>{fmt(hoverPoint[1])} t/hr</span><span className="wet">{fmt(hoverPoint[2] * 100)}% wet</span>
+          <span>{fmt(hoverPoint[1])} t processed</span><span className="muted">{fmt(hoverPoint[2])} t delivered</span><span className="wet">{fmt(hoverPoint[3] * 100)}% wet</span>
         </div>}
-        <input type="range" min={0} max={MAX_SECONDS} step={1} value={Math.min(frame.time, MAX_SECONDS)} aria-label="Timeline position"
+        <input type="range" min={0} max={total} step={1} value={Math.min(frame.time, total)} aria-label="Timeline position"
           aria-valuetext={`${simClock(frame.time, config, true)}, ${duration(frame.time)} elapsed of ${duration(edge)} recorded`}
           onPointerDown={() => { resume.current = playing; if (playing) setPlaying(false); }}
           onPointerUp={() => { if (resume.current) setPlaying(true); resume.current = false; }}
@@ -138,10 +142,15 @@ export const Timeline = memo(function Timeline({ frame, config, mode, edge, play
           onKeyDown={(e) => { if (e.key === ' ') { e.preventDefault(); onToggle(); } }} />
       </div>
       <div className="axis" aria-hidden="true">
-        {[0, 900, 1800, 2700, 3600].map((t) => <span key={t} style={{ left: at(t) }}>{simClock(t, config)}</span>)}
+        {(() => {
+          // About one label per 110 px, on whole half-hours, so labels never collide on narrow screens.
+          const halfHours = config.shiftHours * 2;
+          const every = Math.max(1, Math.ceil(halfHours / Math.max(2, Math.floor(width / 110))));
+          return Array.from({ length: Math.floor(halfHours / every) + 1 }, (_, i) => i * every * 1800).map((t) => <span key={t} style={{ left: at(t) }}>{simClock(t, config)}</span>);
+        })()}
       </div>
       <div className="legend" aria-hidden="true">
-        <span className="prod">Production <b>t/hr</b></span><span className="wet">Modeled wetness</span>{base && <span className="base">Compared memory</span>}<span className="scale">Peak scale {fmt(top)} t/hr</span>
+        <span className="prod">Processed</span><span className="delivered">Delivered raw</span><span className="target">Target {fmt(config.target)} t</span><span className="wet">Modeled wetness</span>{base && <span className="base">Compared memory</span>}<span className="scale">Scale {fmt(top)} t</span>
       </div>
     </div>
   </section>;

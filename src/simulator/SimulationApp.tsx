@@ -5,7 +5,7 @@ import { World } from '../scene/World';
 import type { SceneStats, ViewName } from '../scene/World';
 import { duration, requiresRestart, simClock } from './model';
 import type { SimConfig } from './model';
-import type { StoredRun } from './storage';
+import type { LegacyRun, StoredRun } from './storage';
 import { useSimulator } from './useSimulator';
 import { ConditionsPanel } from './ui/ConditionsPanel';
 import { MachinesPanel } from './ui/MachinesPanel';
@@ -141,6 +141,13 @@ export default function SimulationApp() {
     actions: [{ label: 'Delete memory', tone: 'danger', onSelect: () => { sim.removeMemory(run.id); close(); } }, { label: 'Cancel', autoFocus: true, onSelect: close }],
   }), [sim, close]);
 
+  const requestRemoveLegacy = useCallback((run: LegacyRun) => setDialog({
+    title: `Delete “${run.name}”?`,
+    icon: <Trash2 size={20} />,
+    body: <p>This earlier single-loop memory will be removed from this browser. It can’t be replayed in the quarry simulator either way.</p>,
+    actions: [{ label: 'Delete memory', tone: 'danger', onSelect: () => { sim.removeLegacy(run.id); close(); } }, { label: 'Cancel', autoFocus: true, onSelect: close }],
+  }), [sim, close]);
+
   const reuseConditions = useCallback((config: SimConfig, name: string) => {
     if (mode !== 'live') sim.returnLive();
     setDraftState({ ...config, name: `${name.slice(0, 60)} (rerun)` });
@@ -169,7 +176,7 @@ export default function SimulationApp() {
     ],
   }), [close, updatePrefs]);
 
-  const edge = mode === 'memory' && sim.memory ? sim.memory.frames.at(-1)!.time : live.time;
+  const edge = mode === 'memory' && sim.memory ? sim.memory.recording.end.time : live.time;
   const steps = useMemo(() => guideSteps({ live, everPlayed: sim.everPlayed, stored: sim.stored, baselineId: sim.baselineId }), [live, sim.everPlayed, sim.stored, sim.baselineId]);
 
   const guideAction = useCallback((id: string) => {
@@ -259,10 +266,10 @@ export default function SimulationApp() {
         <button className="icon-btn drawer-close" aria-label="Close panel" onClick={() => setDrawer(false)}><X size={16} /></button>
       </nav>
       <div className="side-scroll" ref={scroller} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-        {tab === 'conditions' && <ConditionsPanel draft={draft} setDraft={setDraft} applied={mode === 'live' ? live.config : frame.config} mode={mode} onApply={handleApply} onTreatment={sim.treatment} notify={notify}
+        {tab === 'conditions' && <ConditionsPanel draft={draft} setDraft={setDraft} applied={mode === 'live' ? live.config : frame.config} mode={mode} finished={live.status !== 'running'} onApply={handleApply} onTreatment={sim.treatment} notify={notify}
           viewedAt={simClock(frame.time, frame.config, true)} onReturnLive={sim.returnLive} onBranch={requestBranch} />}
         {tab === 'machines' && <MachinesPanel frame={frame} events={sim.events} mode={mode} selected={selected} follow={follow} onSelect={select} onFollow={setFollow} onNote={sim.note} onSeek={sim.seek} />}
-        {tab === 'memory' && <MemoryPanel stored={sim.stored} live={live} frame={frame} mode={mode} memory={sim.memory} unsaved={sim.unsaved} linkedId={sim.linkedId}
+        {tab === 'memory' && <MemoryPanel stored={sim.stored} legacy={sim.legacy} onRemoveLegacy={requestRemoveLegacy} live={live} frame={frame} mode={mode} memory={sim.memory} unsaved={sim.unsaved} linkedId={sim.linkedId}
           baseline={sim.baseline} baselineId={sim.baselineId} onSave={sim.save} onOpen={sim.openMemory} onClose={sim.returnLive} onRemove={requestRemove}
           onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} />}
       </div>

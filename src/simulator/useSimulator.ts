@@ -1,41 +1,50 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { addNote, applyConfig, createRun, frameIndex, gradeRoad, interpolateFrame, markBranch, step } from './engine';
-import { defaultConfig, duration, MAX_SECONDS, requiresRestart, validateConfig } from './model';
+import { defaultConfig, duration, requiresRestart, simClock, validateConfig } from './model';
 import type { SimConfig, SimEvent, SimState } from './model';
-import { decodeRun, encodeRun, loadRuns, loadSettings, MAX_RUNS, persistRuns, saveSettings, seriesPoint, StorageError } from './storage';
-import type { SavedRun, StoredRun } from './storage';
+import { branchRecording, nextState, recordAction, recordStep, startRecording, stateAt } from './recording';
+import type { Action, Recording } from './recording';
+import { decodeRun, deleteLegacyRun, encodeRun, loadLegacyRuns, loadRuns, loadSettings, MAX_RUNS, persistRuns, saveSettings, SERIES_EVERY, seriesOf, seriesPoint, StorageError, summarize } from './storage';
+import type { LegacyRun, SavedRun, SeriesPoint, StoredRun } from './storage';
 
 export type Mode = 'live' | 'history' | 'memory';
 export type Tone = 'info' | 'success' | 'warning' | 'error';
 export type Notify = (text: string, tone?: Tone) => void;
 /** Renderer input: blend `from` → `to` by `alpha` every animation frame. */
 export interface Motion { from: SimState; to: SimState; alpha: number }
-export type SeriesPoint = [number, number, number];
+export type { SeriesPoint };
 
 interface Snapshot { view: SimState; live: SimState; seriesLength: number }
-const SERIES_EVERY = 5;
 const PUBLISH_MS = 80;
+type ActionInput = { kind: 'config'; config: SimConfig } | { kind: 'treatment' } | { kind: 'note'; pinned: number; text: string };
+
+const outcomeMessage = (s: SimState) => s.status === 'complete' ? `Target reached at ${simClock(s.time, s.config)}. Save this run to memory to compare it later.`
+  : s.status === 'deadline' ? `Shift ended with ${Math.round(s.crusher.processed).toLocaleString()} of ${s.config.target.toLocaleString()} t processed.`
+    : `Every face is empty. ${Math.round(s.crusher.processed).toLocaleString()} t were processed.`;
 
 export function useSimulator(notify: Notify) {
-  const [initial] = useState(() => createRun(loadSettings(defaultConfig)));
-  const engineRef = useRef(initial);
-  const historyRef = useRef<SimState[]>([initial]);
+  const [initialRec] = useState(() => startRecording(loadSettings(defaultConfig)));
+  const recRef = useRef<Recording>(initialRec);
+  const initial = initialRec.end;
   const seriesRef = useRef<SeriesPoint[]>([seriesPoint(initial)]);
   const motionRef = useRef<Motion>({ from: initial, to: initial, alpha: 1 });
   const playheadRef = useRef(0);
+  const cursorRef = useRef<SimState>(initial);
+  /** Recording the cursor belongs to, so playback never mixes states from different runs. */
+  const cursorRecRef = useRef<Recording>(initialRec);
   const accumulatorRef = useRef(0);
-  const [savedState, setSavedState] = useState<SimState | null>(null);
   const [snap, setSnap] = useState<Snapshot>({ view: initial, live: initial, seriesLength: 1 });
   const [mode, setModeState] = useState<Mode>('live');
   const modeRef = useRef<Mode>('live');
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(10);
-  const speedRef = useRef(10);
+  const [speed, setSpeed] = useState(30);
+  const speedRef = useRef(30);
   const [memory, setMemoryState] = useState<SavedRun | null>(null);
   const memoryRef = useRef<SavedRun | null>(null);
   const [stored, setStored] = useState<StoredRun[]>(loadRuns);
   const storedRef = useRef(stored);
+  const [legacy, setLegacy] = useState<LegacyRun[]>(loadLegacyRuns);
   const [linkedId, setLinkedId] = useState<string | null>(null);
+  const [savedState, setSavedState] = useState<SimState | null>(null);
   const [baselineId, setBaselineId] = useState<string | null>(null);
   const [runKey, setRunKey] = useState(0);
   const [everPlayed, setEverPlayed] = useState(false);
@@ -45,96 +54,83 @@ export function useSimulator(notify: Notify) {
   const setMode = useCallback((next: Mode) => { modeRef.current = next; setModeState(next); }, []);
   const setMemory = useCallback((next: SavedRun | null) => { memoryRef.current = next; setMemoryState(next); }, []);
 
-  const publish = useCallback((view: SimState) => {
-    setSnap({ view, live: engineRef.current, seriesLength: seriesRef.current.length });
-  }, []);
+  const publish = useCallback((view: SimState) => setSnap({ view, live: recRef.current.end, seriesLength: seriesRef.current.length }), []);
   const still = useCallback((state: SimState) => { motionRef.current = { from: state, to: state, alpha: 1 }; }, []);
 
-  /** Replace the live edge after a note, condition change, or intervention. */
-  const replaceLatest = useCallback((value: SimState) => {
-    engineRef.current = value;
-    historyRef.current[value.time] = value;
-    if (modeRef.current === 'live') { still(value); publish(value); }
-    else setSnap((old) => ({ ...old, live: value }));
+  /** Apply an action at the live edge; history stays exact because every action becomes a keyframe. */
+  const act = useCallback((input: ActionInput) => {
+    const rec = recRef.current;
+    const next = recordAction(rec, { ...input, at: rec.end.time } as Action);
+    if (modeRef.current === 'live') { still(next); cursorRef.current = next; cursorRecRef.current = rec; publish(next); }
+    else setSnap((old) => ({ ...old, live: next }));
+    return next;
   }, [publish, still]);
 
-  const recordSeries = (state: SimState) => {
-    if (state.time % SERIES_EVERY === 0) seriesRef.current.push(seriesPoint(state));
-  };
-
   const startNew = useCallback((config: SimConfig) => {
-    const next = createRun(config);
-    engineRef.current = next;
-    historyRef.current = [next];
-    seriesRef.current = [seriesPoint(next)];
+    const rec = startRecording(config);
+    recRef.current = rec;
+    seriesRef.current = [seriesPoint(rec.end)];
     accumulatorRef.current = 0;
+    cursorRef.current = rec.end;
+    cursorRecRef.current = rec;
     setSavedState(null);
-    still(next);
+    still(rec.end);
     setMode('live');
     setMemory(null);
     setPlaying(false);
     setLinkedId(null);
     setRunKey((k) => k + 1);
-    publish(next);
-    try { saveSettings(next.config); } catch { /* settings simply won't persist */ }
+    publish(rec.end);
+    try { saveSettings(rec.end.config); } catch { /* settings simply won't persist */ }
   }, [publish, setMemory, setMode, still]);
 
-  // One loop drives live generation and replay. Simulation advances in exact one-second steps;
-  // the renderer blends between the two most recent states for smooth motion at any speed.
+  // One loop drives live generation and replay. The engine advances in exact one-second steps
+  // independent of playback speed; the renderer blends between neighbouring seconds.
   useEffect(() => {
     if (!playing) return;
     let handle = 0, last = 0, lastPublish = 0;
+    const stop = (state: SimState) => { still(state); publish(state); setPlaying(false); };
     const tick = (now: number) => {
       const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
       last = now;
       const rate = speedRef.current;
-      const memory = memoryRef.current;
-      if (modeRef.current === 'memory' && memory) {
-        const frames = memory.frames;
-        const end = frames.at(-1)!.time;
-        playheadRef.current = Math.min(end, playheadRef.current + dt * rate);
-        const i = frameIndex(frames, playheadRef.current);
-        const a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
-        motionRef.current = { from: a, to: b, alpha: b.time > a.time ? (playheadRef.current - a.time) / (b.time - a.time) : 1 };
-        if (playheadRef.current >= end) { still(frames.at(-1)!); publish(frames.at(-1)!); setPlaying(false); return; }
-        if (now - lastPublish >= PUBLISH_MS) { publish(interpolateFrame(a, b, playheadRef.current)); lastPublish = now; }
-      } else {
-        if (modeRef.current === 'history') {
-          playheadRef.current += dt * rate;
-          const history = historyRef.current;
-          const liveTime = engineRef.current.time;
-          if (playheadRef.current < liveTime) {
-            const i = Math.floor(playheadRef.current);
-            motionRef.current = { from: history[i], to: history[i + 1], alpha: playheadRef.current - i };
-            if (now - lastPublish >= PUBLISH_MS) { publish(history[i]); lastPublish = now; }
-            handle = requestAnimationFrame(tick);
-            return;
-          }
-          // Caught up with the recorded edge: continue generating live telemetry seamlessly.
-          accumulatorRef.current = Math.min(1, playheadRef.current - liveTime);
-          setMode('live');
-        } else accumulatorRef.current += dt * rate;
-        let previous = motionRef.current.to;
-        while (accumulatorRef.current >= 1 && engineRef.current.time < MAX_SECONDS) {
-          previous = engineRef.current;
-          const next = step(previous);
-          engineRef.current = next;
-          historyRef.current.push(next);
-          recordSeries(next);
-          accumulatorRef.current -= 1;
-          motionRef.current = { from: previous, to: next, alpha: 0 };
-        }
-        if (motionRef.current.to !== engineRef.current) motionRef.current = { from: previous, to: engineRef.current, alpha: 0 };
-        motionRef.current.alpha = Math.min(1, accumulatorRef.current);
-        if (engineRef.current.time >= MAX_SECONDS) {
-          still(engineRef.current);
-          publish(engineRef.current);
-          setPlaying(false);
-          notify('This run reached its one-hour limit. Save it to memory, then start a new run.', 'info');
+      if (modeRef.current !== 'live') {
+        const rec = modeRef.current === 'memory' && memoryRef.current ? memoryRef.current.recording : recRef.current;
+        playheadRef.current += dt * rate;
+        if (playheadRef.current < rec.end.time) {
+          const i = Math.floor(playheadRef.current);
+          let cursor = cursorRecRef.current === rec && cursorRef.current.time <= i ? cursorRef.current : stateAt(rec, i);
+          cursorRecRef.current = rec;
+          while (cursor.time < i) cursor = nextState(rec, cursor);
+          cursorRef.current = cursor;
+          motionRef.current = { from: cursor, to: nextState(rec, cursor), alpha: playheadRef.current - i };
+          if (now - lastPublish >= PUBLISH_MS) { publish(cursor); lastPublish = now; }
+          handle = requestAnimationFrame(tick);
           return;
         }
-        if (now - lastPublish >= PUBLISH_MS) { publish(engineRef.current); lastPublish = now; }
+        if (modeRef.current === 'memory') { stop(rec.end); return; }
+        // Caught up with the recorded edge: continue generating live telemetry seamlessly.
+        accumulatorRef.current = Math.min(1, playheadRef.current - rec.end.time);
+        cursorRef.current = rec.end;
+        cursorRecRef.current = rec;
+        setMode('live');
+      } else accumulatorRef.current += dt * rate;
+
+      const rec = recRef.current;
+      let previous = motionRef.current.to;
+      while (accumulatorRef.current >= 1 && rec.end.status === 'running') {
+        previous = rec.end;
+        const next = recordStep(rec);
+        if (next.time % SERIES_EVERY === 0 || next.status !== 'running') seriesRef.current.push(seriesPoint(next));
+        accumulatorRef.current -= 1;
+        motionRef.current = { from: previous, to: next, alpha: 0 };
       }
+      if (motionRef.current.to !== rec.end) motionRef.current = { from: previous, to: rec.end, alpha: 0 };
+      motionRef.current.alpha = Math.min(1, accumulatorRef.current);
+      cursorRef.current = rec.end;
+      cursorRecRef.current = rec;
+      if (rec.end.status !== 'running') { stop(rec.end); notify(outcomeMessage(rec.end), rec.end.status === 'complete' ? 'success' : 'info'); return; }
+      if (now - lastPublish >= PUBLISH_MS) { publish(rec.end); lastPublish = now; }
       handle = requestAnimationFrame(tick);
     };
     handle = requestAnimationFrame(tick);
@@ -142,32 +138,25 @@ export function useSimulator(notify: Notify) {
   }, [playing, publish, setMode, still, notify]);
 
   const seek = useCallback((time: number) => {
-    const target = Math.max(0, Number.isFinite(time) ? time : 0);
     const memory = memoryRef.current;
+    const target = Math.round(Number.isFinite(time) ? time : 0);
     if (modeRef.current === 'memory' && memory) {
-      const frames = memory.frames;
-      playheadRef.current = Math.min(target, frames.at(-1)!.time);
-      const i = frameIndex(frames, playheadRef.current);
-      const a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
-      const view = interpolateFrame(a, b, playheadRef.current);
-      motionRef.current = { from: a, to: b, alpha: b.time > a.time ? (playheadRef.current - a.time) / (b.time - a.time) : 1 };
-      publish(view);
+      const t = Math.max(0, Math.min(memory.recording.end.time, target));
+      playheadRef.current = t;
+      const view = stateAt(memory.recording, t);
+      cursorRef.current = view; cursorRecRef.current = memory.recording; still(view); publish(view);
       return;
     }
-    const liveTime = engineRef.current.time;
-    const second = Math.min(liveTime, Math.round(target));
-    if (second >= liveTime) {
-      accumulatorRef.current = 0;
-      setMode('live');
-      still(engineRef.current);
-      publish(engineRef.current);
+    const rec = recRef.current;
+    const t = Math.max(0, Math.min(rec.end.time, target));
+    if (t >= rec.end.time) {
+      accumulatorRef.current = 0; setMode('live'); cursorRef.current = rec.end; cursorRecRef.current = rec; still(rec.end); publish(rec.end);
       return;
     }
-    playheadRef.current = second;
+    playheadRef.current = t;
     setMode('history');
-    const view = historyRef.current[second];
-    still(view);
-    publish(view);
+    const view = stateAt(rec, t);
+    cursorRef.current = view; cursorRecRef.current = rec; still(view); publish(view);
   }, [publish, setMode, still]);
 
   const returnLive = useCallback(() => {
@@ -176,18 +165,17 @@ export function useSimulator(notify: Notify) {
     setMemory(null);
     accumulatorRef.current = 0;
     setMode('live');
-    still(engineRef.current);
-    publish(engineRef.current);
+    cursorRef.current = recRef.current.end;
+    cursorRecRef.current = recRef.current;
+    still(recRef.current.end);
+    publish(recRef.current.end);
   }, [publish, setMemory, setMode, still]);
 
   const togglePlay = useCallback(() => {
     if (playing) { setPlaying(false); return; }
     const memory = memoryRef.current;
-    if (modeRef.current === 'memory' && memory && playheadRef.current >= memory.frames.at(-1)!.time) seek(0);
-    else if (modeRef.current === 'live' && engineRef.current.time >= MAX_SECONDS) {
-      notify('This run reached its one-hour limit. Save it to memory, then start a new run.', 'info');
-      return;
-    }
+    if (modeRef.current === 'memory' && memory && playheadRef.current >= memory.recording.end.time) seek(0);
+    else if (modeRef.current === 'live' && recRef.current.end.status !== 'running') { notify(`${outcomeMessage(recRef.current.end)} Start a new run to simulate again.`, 'info'); return; }
     if (modeRef.current !== 'memory') setEverPlayed(true);
     setPlaying(true);
   }, [playing, seek, notify]);
@@ -196,66 +184,57 @@ export function useSimulator(notify: Notify) {
     if (modeRef.current !== 'live') { notify('Return to the live edge before changing conditions.', 'warning'); return false; }
     try {
       const config = validateConfig(input);
-      if (requiresRestart(engineRef.current.config, config)) { startNew(config); notify('New run ready with your fleet and site settings. Press Play.', 'success'); return true; }
-      replaceLatest(applyConfig(engineRef.current, config));
+      if (requiresRestart(recRef.current.end.config, config)) { startNew(config); notify('New run ready with the updated job. Press Play.', 'success'); return true; }
+      if (recRef.current.end.status !== 'running') { notify('This run has finished. Start a new run to try different conditions.', 'warning'); return false; }
+      act({ kind: 'config', config });
       try { saveSettings(config); } catch { notify('Applied. Browser storage is unavailable, so settings won’t survive a refresh.', 'warning'); return true; }
-      notify('Conditions applied to the live run and recorded in its history.', 'success');
+      notify('Applied to the live run and recorded in its history.', 'success');
       return true;
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Could not apply settings.', 'error');
       return false;
     }
-  }, [notify, replaceLatest, startNew]);
+  }, [act, notify, startNew]);
 
   /** Resume live simulation from the viewed second, replacing the later recorded path. */
   const branchHere = useCallback(() => {
     if (modeRef.current !== 'history') return;
     const t = Math.floor(playheadRef.current);
-    const live = engineRef.current;
-    const base = historyRef.current[t];
-    const next = markBranch({ ...base, events: live.events.filter((e: SimEvent) => e.time <= t) }, live.time - t);
-    historyRef.current = historyRef.current.slice(0, t);
-    historyRef.current.push(next);
-    seriesRef.current = seriesRef.current.filter(([time]) => time <= t);
-    engineRef.current = next;
+    const rec = branchRecording(recRef.current, t);
+    recRef.current = rec;
+    seriesRef.current = seriesOf(rec);
     accumulatorRef.current = 0;
+    cursorRef.current = rec.end;
+    cursorRecRef.current = rec;
     setSavedState(null);
     setLinkedId(null);
     setMode('live');
-    still(next);
-    publish(next);
+    still(rec.end);
+    publish(rec.end);
     notify(`Branched at +${duration(t)}. Change conditions or press Play to explore a new path.`, 'success');
   }, [notify, publish, setMode, still]);
 
   const persist = useCallback((next: StoredRun[], success: string) => {
-    try {
-      const kept = persistRuns(next);
-      setStored(kept);
-      notify(success, 'success');
-      return true;
-    } catch (error) {
-      notify(error instanceof StorageError ? error.message : 'Could not update saved memories.', 'error');
-      return false;
-    }
+    try { setStored(persistRuns(next)); notify(success, 'success'); return true; }
+    catch (error) { notify(error instanceof StorageError ? error.message : 'Could not update saved memories.', 'error'); return false; }
   }, [notify]);
 
   const save = useCallback((options: { name?: string; asNew?: boolean } = {}) => {
-    const live = engineRef.current;
-    if (live.time < 1) { notify('Run the simulation for a moment before saving it to memory.', 'info'); return; }
+    const rec = recRef.current;
+    if (rec.end.time < 1) { notify('Run the simulation for a moment before saving it to memory.', 'info'); return; }
     const current = storedRef.current;
     const replace = !options.asNew && linkedId ? current.find((r) => r.id === linkedId) : undefined;
-    let record: StoredRun;
-    const requested = (options.name ?? replace?.name ?? live.config.name).trim() || live.config.name;
+    const requested = (options.name ?? replace?.name ?? rec.end.config.name).trim() || rec.end.config.name;
     const taken = new Set(current.filter((r) => r.id !== replace?.id).map((r) => r.name));
     let name = requested.slice(0, 70);
     for (let n = 2; taken.has(name); n++) name = `${requested.slice(0, 64)} (${n})`;
-    try { record = encodeRun(historyRef.current, live.events, name, replace?.id); }
+    let record: StoredRun;
+    try { record = encodeRun(rec, name, replace?.id); }
     catch (error) { notify(error instanceof Error ? error.message : 'Could not save this run.', 'error'); return; }
-    const others = current.filter((r) => r.id !== record.id);
-    const next = [record, ...others];
+    const next = [record, ...current.filter((r) => r.id !== record.id)];
     const dropped = next.length > MAX_RUNS ? next.at(-1) : undefined;
-    if (persist(next.slice(0, MAX_RUNS), replace ? `Memory updated through +${duration(live.time)}.` : dropped ? `Saved to memory. The oldest memory, “${dropped.name}”, was removed to keep ${MAX_RUNS}.` : `Saved to memory: ${record.name}.`)) {
-      setSavedState(live);
+    if (persist(next.slice(0, MAX_RUNS), replace ? `Memory updated through +${duration(rec.end.time)}.` : dropped ? `Saved. The oldest memory, “${dropped.name}”, was removed to keep ${MAX_RUNS}.` : `Saved to memory: ${record.name}.`)) {
+      setSavedState(rec.end);
       setLinkedId(record.id);
     }
   }, [linkedId, notify, persist]);
@@ -263,15 +242,19 @@ export function useSimulator(notify: Notify) {
   const openMemory = useCallback((id: string) => {
     const run = storedRef.current.find((r) => r.id === id);
     if (!run) return;
-    setPlaying(false);
     const decoded = decodeRun(run);
+    if (!decoded.replayable) { notify('This memory was recorded with an earlier engine version, so only its saved summary and events are available.', 'warning'); return; }
+    if (decoded.mismatch) notify('The replay does not exactly match the saved outcome. The saved summary is kept unchanged.', 'warning');
+    setPlaying(false);
     setMemory(decoded);
     setMode('memory');
-    const end = decoded.frames.at(-1)!;
+    const end = decoded.recording.end;
     playheadRef.current = end.time;
+    cursorRef.current = end;
+    cursorRecRef.current = decoded.recording;
     still(end);
     publish(end);
-  }, [publish, setMemory, setMode, still]);
+  }, [notify, publish, setMemory, setMode, still]);
 
   const removeMemory = useCallback((id: string) => {
     const run = storedRef.current.find((r) => r.id === id);
@@ -281,6 +264,11 @@ export function useSimulator(notify: Notify) {
       if (baselineId === id) setBaselineId(null);
     }
   }, [persist, returnLive, linkedId, baselineId]);
+
+  const removeLegacy = useCallback((id: string) => {
+    try { deleteLegacyRun(id); setLegacy(loadLegacyRuns()); notify('Deleted the earlier-model memory.', 'success'); }
+    catch (error) { notify(error instanceof StorageError ? error.message : 'Could not delete that memory.', 'error'); }
+  }, [notify]);
 
   const renameMemory = useCallback((id: string, name: string) => {
     const clean = name.trim().slice(0, 70);
@@ -294,40 +282,46 @@ export function useSimulator(notify: Notify) {
     if (!clean) return;
     const memory = memoryRef.current;
     if (modeRef.current === 'memory' && memory) {
-      // Annotating a saved memory keeps the recorded telemetry untouched.
-      const at = Math.floor(playheadRef.current);
-      const withNote = addNote({ ...memory.frames.at(-1)!, events: memory.events }, clean, at);
-      const events = withNote.events;
-      const next = storedRef.current.map((r) => r.id === memory.id ? { ...r, events, summary: { ...r.summary, notes: events.filter((e) => e.kind === 'note').length } } : r);
-      if (persist(next, 'Note added to this saved memory.')) setMemory({ ...memory, events });
+      // Annotating a saved memory adds to its record; the simulated telemetry itself is unchanged.
+      const rec = memory.recording;
+      const viewed = Math.floor(playheadRef.current);
+      const end = recordAction(rec, { kind: 'note', at: rec.end.time, pinned: viewed, text: clean });
+      const updated: StoredRun = { version: 4, engine: memory.engine, id: memory.id, name: memory.name, savedAt: memory.savedAt, config: memory.config, actions: [...rec.actions], events: end.events, series: memory.series, summary: summarize(end) };
+      if (persist(storedRef.current.map((r) => r.id === memory.id ? updated : r), 'Note added to this saved memory.')) {
+        setMemory({ ...memory, ...updated });
+        publish(stateAt(rec, viewed));
+      }
       return;
     }
-    const at = modeRef.current === 'history' ? Math.floor(playheadRef.current) : engineRef.current.time;
-    replaceLatest(addNote(engineRef.current, clean, at));
-    if (modeRef.current === 'history') publish(historyRef.current[at]);
+    const pinned = modeRef.current === 'history' ? Math.floor(playheadRef.current) : recRef.current.end.time;
+    act({ kind: 'note', pinned, text: clean });
+    if (modeRef.current === 'history') publish(stateAt(recRef.current, pinned));
     notify(modeRef.current === 'history' ? 'Note pinned to that moment in the run’s history.' : 'Observation recorded at the current simulation time.', 'success');
-  }, [notify, persist, publish, replaceLatest, setMemory]);
+  }, [act, notify, persist, publish, setMemory]);
 
   const treatment = useCallback(() => {
     if (modeRef.current !== 'live') { notify('Return to the live edge to apply an intervention.', 'warning'); return; }
-    replaceLatest(gradeRoad(engineRef.current));
+    if (recRef.current.end.status !== 'running') { notify('This run has finished. Start a new run to try an intervention.', 'warning'); return; }
+    act({ kind: 'treatment' });
     notify('Road treatment applied. Watch the next cycles to see how the model responds.', 'success');
-  }, [notify, replaceLatest]);
+  }, [act, notify]);
 
   const baseline = useMemo(() => {
     const run = stored.find((r) => r.id === baselineId);
-    return run ? decodeRun(run) : null;
+    if (!run) return null;
+    const decoded = decodeRun(run);
+    return decoded.replayable ? decoded : null;
   }, [stored, baselineId]);
 
   const live = snap.live;
   const unsaved = live.time > 0 && savedState !== live;
-  const events = mode === 'memory' && memory ? memory.events : live.events;
+  const events: SimEvent[] = mode === 'memory' && memory ? memory.recording.end.events : live.events;
   const series = mode === 'memory' && memory ? memory.series : seriesRef.current;
 
   return {
-    frame: snap.view, live, mode, playing, speed, setSpeed, memory, stored, linkedId, baseline, baselineId, setBaselineId,
+    frame: snap.view, live, mode, playing, speed, setSpeed, memory, stored, legacy, linkedId, baseline, baselineId, setBaselineId,
     motionRef, events, series, seriesLength: snap.seriesLength, unsaved, runKey, everPlayed,
-    startNew, seek, returnLive, togglePlay, setPlaying, apply, branchHere, save, openMemory, removeMemory, renameMemory, note, treatment,
+    startNew, seek, returnLive, togglePlay, setPlaying, apply, branchHere, save, openMemory, removeMemory, removeLegacy, renameMemory, note, treatment,
   };
 }
 

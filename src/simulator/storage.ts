@@ -1,46 +1,52 @@
 import { metrics } from './engine.ts';
-import { truckPhases, validateConfig } from './model.ts';
-import type { SimConfig, SimEvent, SimState, SimTruck } from './model.ts';
+import { ENGINE_VERSION, validateConfig } from './model.ts';
+import type { JobStatus, SimConfig, SimEvent, SimState } from './model.ts';
+import { replay, stateAt } from './recording.ts';
+import type { Action, Recording } from './recording.ts';
 
-const SETTINGS_KEY = 'cat-track:scenario:v2';
-const RUNS_KEY = 'cat-track:runs:v3';
-const LEGACY_RUNS_KEY = 'cat-track:runs:v2';
-export const MAX_RUNS = 8;
-/** Saved replays keep one exact snapshot every five simulated seconds, plus the final second. */
-export const SAMPLE_EVERY = 5;
-const FRAME_HEADER = 6;
-const TRUCK_FIELDS = 9;
+const SETTINGS_KEY = 'cat-track:quarry-scenario:v1';
+const RUNS_KEY = 'cat-track:runs:v4';
+/** Memories from the earlier single-loop simulator (tag simulator-v1). Kept untouched and shown as summaries. */
+const LEGACY_RUNS_KEY = 'cat-track:runs:v3';
+export const MAX_RUNS = 12;
+export const SERIES_EVERY = 30;
 const eventKinds = ['environment', 'operation', 'intervention', 'note'];
+const statuses: JobStatus[] = ['running', 'complete', 'deadline', 'exhausted'];
 
 export interface RunSummary {
   duration: number;
+  status: JobStatus;
+  processed: number;
+  target: number;
   delivered: number;
-  production: number;
-  utilization: number;
+  waste: number;
   cycles: number;
-  peakRoadQueue: number;
-  peakWetness: number;
   notes: number;
   interventions: number;
+  fleetSize: number;
 }
 
-/** Compact, versioned saved memory. Frames are numeric rows decoded on demand. */
+/** [time, processed t, delivered t, wetness] */
+export type SeriesPoint = [number, number, number, number];
+
+/** A saved memory: the starting scenario plus every action, so the run can be rebuilt exactly. */
 export interface StoredRun {
-  version: 3;
+  version: 4;
+  engine: number;
   id: string;
   name: string;
   savedAt: string;
-  configs: SimConfig[];
-  ledger: [number, number][];
+  config: SimConfig;
+  actions: Action[];
   events: SimEvent[];
-  frames: number[][];
-  series: [number, number, number][];
+  series: SeriesPoint[];
   summary: RunSummary;
 }
 
-export interface SavedRun extends Omit<StoredRun, 'frames'> {
-  frames: SimState[];
-}
+export interface LegacyRun { id: string; name: string; savedAt: string; duration: number; delivered: number; notes: number }
+
+/** A memory opened for replay. `mismatch` is set when the rebuilt run does not match what was saved. */
+export interface SavedRun extends StoredRun { recording: Recording; replayable: boolean; mismatch: boolean }
 
 export class StorageError extends Error {}
 
@@ -61,154 +67,91 @@ function write(key: string, value: string) {
 export function loadSettings(fallback: SimConfig): SimConfig {
   try { const text = storage()?.getItem(SETTINGS_KEY); return text ? validateConfig(JSON.parse(text)) : fallback; } catch { return fallback; }
 }
-export function saveSettings(config: SimConfig) {
-  write(SETTINGS_KEY, JSON.stringify(validateConfig(config)));
-}
+export function saveSettings(config: SimConfig) { write(SETTINGS_KEY, JSON.stringify(validateConfig(config))); }
 
-const round = (value: number, places: number) => Number(value.toFixed(places));
+const round = (n: number, places: number) => Number(n.toFixed(places));
+export const seriesPoint = (s: SimState): SeriesPoint => [s.time, round(s.crusher.processed, 1), round(s.crusher.received, 1), round(s.wetness, 3)];
 
-function encodeFrame(frame: SimState, configIndex: number) {
-  const row = [frame.time, configIndex, round(frame.wetness, 4), round(frame.delivered, 3), frame.loaderBusySeconds, frame.gateAvailableAt];
-  for (const t of frame.trucks) row.push(truckPhases.indexOf(t.phase), round(t.distance, 2), round(t.payload, 3), Math.round(t.phaseSeconds), round(t.speed, 2), round(t.fuelUsed, 3), round(t.temperature, 2), t.cycles, t.arrivedAt);
-  return row;
-}
-
-export function summarize(end: SimState, peakRoadQueue: number, peakWetness: number): RunSummary {
+export function summarize(end: SimState): RunSummary {
   const m = metrics(end);
   return {
-    duration: end.time, delivered: end.delivered, production: m.production, utilization: m.utilization, cycles: m.totalCycles,
-    peakRoadQueue, peakWetness,
+    duration: end.time, status: end.status, processed: m.processed, target: m.target, delivered: m.delivered, waste: m.waste,
+    cycles: m.totalCycles, fleetSize: end.config.fleetSize,
     notes: end.events.filter((e) => e.kind === 'note').length,
     interventions: end.events.filter((e) => e.kind === 'intervention').length,
   };
 }
 
-/** [time, production t/hr, modeled wetness] for charts. */
-export function seriesPoint(frame: SimState): [number, number, number] {
-  const m = metrics(frame);
-  return [frame.time, round(m.production, 1), round(frame.wetness, 3)];
+export function seriesOf(rec: Recording): SeriesPoint[] {
+  const points: SeriesPoint[] = [];
+  for (const k of rec.keyframes) if (k.time % SERIES_EVERY === 0 && (!points.length || points.at(-1)![0] !== k.time)) points.push(seriesPoint(k));
+  if (!points.length || points.at(-1)![0] !== rec.end.time) points.push(seriesPoint(rec.end));
+  return points;
 }
 
-export function encodeRun(history: readonly SimState[], events: SimEvent[], name: string, id: string = crypto.randomUUID(), savedAt = new Date().toISOString()): StoredRun {
-  const end = history.at(-1);
-  if (!end || end.time < 1) throw new Error('Run the simulator before saving a memory.');
-  const configs: SimConfig[] = [];
-  const configIndex = new Map<SimConfig, number>();
-  const indexOf = (config: SimConfig) => {
-    let index = configIndex.get(config);
-    if (index === undefined) {
-      index = configs.findIndex((c) => JSON.stringify(c) === JSON.stringify(config));
-      if (index < 0) { configs.push(config); index = configs.length - 1; }
-      configIndex.set(config, index);
-    }
-    return index;
-  };
-  const ledger = new Map<number, number>();
-  let peakRoadQueue = 0, peakWetness = 0;
-  const frames: number[][] = [];
-  const series: [number, number, number][] = [];
-  for (let i = 0; i < history.length; i++) {
-    const frame = history[i];
-    for (const d of frame.deliveries) ledger.set(d.time, d.tonnes);
-    peakWetness = Math.max(peakWetness, frame.wetness);
-    const last = i === history.length - 1;
-    if (frame.time % SAMPLE_EVERY === 0 || last) {
-      frames.push(encodeFrame(frame, indexOf(frame.config)));
-      peakRoadQueue = Math.max(peakRoadQueue, metrics(frame).roadQueue);
-      series.push(seriesPoint(frame));
-    }
-  }
-  const finalEvents = events.filter((e) => e.time <= end.time);
+export function encodeRun(rec: Recording, name: string, id: string = crypto.randomUUID(), savedAt = new Date().toISOString()): StoredRun {
+  if (rec.end.time < 1) throw new Error('Run the simulation before saving a memory.');
   return {
-    version: 3, id, name: name.trim().slice(0, 70) || end.config.name, savedAt, configs,
-    ledger: [...ledger].sort((a, b) => a[0] - b[0]), events: finalEvents, frames, series,
-    summary: summarize({ ...end, events: finalEvents }, peakRoadQueue, peakWetness),
+    version: 4, engine: ENGINE_VERSION, id, name: name.trim().slice(0, 70) || rec.end.config.name, savedAt,
+    config: rec.config, actions: [...rec.actions], events: rec.end.events, series: seriesOf(rec), summary: summarize(rec.end),
   };
 }
 
+/** Rebuild a memory by re-simulating it. Memories from another engine version are shown from their saved summary only. */
 export function decodeRun(stored: StoredRun): SavedRun {
-  const frames = stored.frames.map((row) => {
-    const time = row[0];
-    const config = stored.configs[row[1]];
-    const trucks: SimTruck[] = [];
-    for (let i = FRAME_HEADER, n = 1; i < row.length; i += TRUCK_FIELDS, n++) {
-      trucks.push({ id: `T-${String(n).padStart(2, '0')}`, phase: truckPhases[row[i]], distance: row[i + 1], payload: row[i + 2], phaseSeconds: row[i + 3], speed: row[i + 4], fuelUsed: row[i + 5], temperature: row[i + 6], cycles: row[i + 7], arrivedAt: row[i + 8] });
-    }
-    return {
-      time, config, wetness: row[2], delivered: row[3], loaderBusySeconds: row[4], gateAvailableAt: row[5], trucks,
-      deliveries: stored.ledger.filter(([t]) => t > time - 600 && t <= time).map(([t, tonnes]) => ({ time: t, tonnes })),
-      events: stored.events.filter((e) => e.time <= time),
-    } satisfies SimState;
-  });
-  return { ...stored, frames };
+  if (stored.engine !== ENGINE_VERSION) return { ...stored, recording: replay(stored.config, [], 0), replayable: false, mismatch: false };
+  const recording = replay(stored.config, stored.actions, stored.summary.duration);
+  const end = recording.end;
+  const mismatch = end.time !== stored.summary.duration || Math.abs(end.crusher.processed - stored.summary.processed) > 1e-6;
+  return { ...stored, recording, replayable: true, mismatch };
 }
+
+export const memoryFrame = (run: SavedRun, time: number) => stateAt(run.recording, time);
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isString = (value: unknown, max = 500): value is string => typeof value === 'string' && value.length <= max;
 
 function validEvent(value: unknown): value is SimEvent {
   const e = value as SimEvent;
-  return !!e && typeof e === 'object' && isString(e.id, 40) && isNumber(e.time) && eventKinds.includes(e.kind) && isString(e.title, 120) && isString(e.detail, 600);
+  return !!e && typeof e === 'object' && isString(e.id, 40) && isNumber(e.time) && eventKinds.includes(e.kind) && isString(e.title, 160) && isString(e.detail, 800);
 }
 
-/** Strictly validates untrusted browser storage. Returns null for anything malformed or stale. */
+function validAction(value: unknown): Action | null {
+  const a = value as Action;
+  if (!a || typeof a !== 'object' || !isNumber(a.at) || a.at < 0 || a.at > 36000) return null;
+  if (a.kind === 'treatment') return { kind: 'treatment', at: a.at };
+  if (a.kind === 'branch') return isNumber(a.discarded) ? { kind: 'branch', at: a.at, discarded: a.discarded } : null;
+  if (a.kind === 'note') return isString(a.text, 400) && isNumber(a.pinned) && a.pinned <= a.at ? { kind: 'note', at: a.at, pinned: a.pinned, text: a.text } : null;
+  if (a.kind === 'config') return { kind: 'config', at: a.at, config: validateConfig(a.config) };
+  return null;
+}
+
+/** Strictly validates untrusted browser storage. Returns null for anything malformed. */
 export function validateStoredRun(value: unknown): StoredRun | null {
   try {
     const run = value as StoredRun;
-    if (!run || typeof run !== 'object' || run.version !== 3 || !isString(run.id, 80) || !isString(run.name, 70) || !run.name.trim() || !isString(run.savedAt, 40) || Number.isNaN(Date.parse(run.savedAt))) return null;
-    if (!Array.isArray(run.configs) || !run.configs.length || run.configs.length > 500) return null;
-    const configs = run.configs.map((c) => validateConfig(c));
-    if (!Array.isArray(run.frames) || !run.frames.length || run.frames.length > 3601) return null;
-    let previousTime = -1;
-    for (const row of run.frames) {
-      if (!Array.isArray(row) || !row.every(isNumber)) return null;
-      const config = Number.isInteger(row[1]) ? configs[row[1]] : undefined;
-      if (!config || row.length !== FRAME_HEADER + config.fleetSize * TRUCK_FIELDS) return null;
-      if (row[0] <= previousTime || row[0] > 3600 || row[2] < 0 || row[2] > 1 || row[3] < 0) return null;
-      for (let i = FRAME_HEADER; i < row.length; i += TRUCK_FIELDS) {
-        if (!Number.isInteger(row[i]) || row[i] < 0 || row[i] >= truckPhases.length) return null;
-        if (row[i + 1] < 0 || row[i + 1] > config.roadLength || row[i + 2] < 0 || row[i + 2] > config.truckCapacity + 0.01) return null;
-      }
-      previousTime = row[0];
-    }
-    if (!Array.isArray(run.ledger) || !run.ledger.every((d) => Array.isArray(d) && d.length === 2 && isNumber(d[0]) && isNumber(d[1]) && d[1] >= 0)) return null;
-    if (!Array.isArray(run.events) || run.events.length > 400 || !run.events.every(validEvent)) return null;
-    if (!Array.isArray(run.series) || !run.series.every((p) => Array.isArray(p) && p.length === 3 && p.every(isNumber))) return null;
+    if (!run || typeof run !== 'object' || run.version !== 4 || !isNumber(run.engine) || !isString(run.id, 80) || !isString(run.name, 70) || !run.name.trim() || !isString(run.savedAt, 40) || Number.isNaN(Date.parse(run.savedAt))) return null;
+    const config = validateConfig(run.config);
+    if (!Array.isArray(run.actions) || run.actions.length > 2000) return null;
+    const actions = run.actions.map(validAction);
+    if (actions.some((a) => a === null)) return null;
+    for (let i = 1; i < actions.length; i++) if (actions[i]!.at < actions[i - 1]!.at) return null;
+    if (!Array.isArray(run.events) || run.events.length > 600 || !run.events.every(validEvent)) return null;
+    if (!Array.isArray(run.series) || run.series.length > 2000 || !run.series.every((p) => Array.isArray(p) && p.length === 4 && p.every(isNumber))) return null;
     const s = run.summary;
-    if (!s || typeof s !== 'object' || !['duration', 'delivered', 'production', 'utilization', 'cycles', 'peakRoadQueue', 'peakWetness', 'notes', 'interventions'].every((k) => isNumber((s as unknown as Record<string, unknown>)[k]))) return null;
-    return { ...run, configs };
+    if (!s || typeof s !== 'object' || !statuses.includes(s.status) || !['duration', 'processed', 'target', 'delivered', 'waste', 'cycles', 'notes', 'interventions', 'fleetSize'].every((k) => isNumber((s as unknown as Record<string, unknown>)[k]))) return null;
+    if (s.duration < 1 || s.duration > 36000) return null;
+    return { ...run, config, actions: actions as Action[] };
   } catch {
     return null;
   }
-}
-
-/** Earlier checkpoint stored full snapshots every ten seconds; convert valid ones once. */
-function migrateLegacy(): StoredRun[] {
-  const store = storage();
-  const text = store?.getItem(LEGACY_RUNS_KEY);
-  if (!store || !text) return [];
-  const migrated: StoredRun[] = [];
-  try {
-    const data: unknown = JSON.parse(text);
-    if (Array.isArray(data)) for (const run of data) {
-      try {
-        const frames = (run.frames as SimState[]).map((f) => ({ ...f, config: validateConfig(f.config) }));
-        const encoded = validateStoredRun(encodeRun(frames, frames.at(-1)!.events, String(run.name), String(run.id), String(run.savedAt)));
-        if (encoded) migrated.push(encoded);
-      } catch { /* skip malformed legacy entries */ }
-    }
-  } catch { /* unreadable legacy data */ }
-  try { store.removeItem(LEGACY_RUNS_KEY); if (migrated.length) store.setItem(RUNS_KEY, JSON.stringify(migrated)); } catch { /* keep in memory only */ }
-  return migrated;
 }
 
 export function loadRuns(): StoredRun[] {
   const store = storage();
   if (!store) return [];
   try {
-    const text = store.getItem(RUNS_KEY);
-    if (!text) return migrateLegacy().slice(0, MAX_RUNS);
-    const data: unknown = JSON.parse(text);
+    const data: unknown = JSON.parse(store.getItem(RUNS_KEY) ?? '[]');
     if (!Array.isArray(data)) return [];
     return data.map(validateStoredRun).filter((run): run is StoredRun => run !== null).slice(0, MAX_RUNS);
   } catch {
@@ -221,8 +164,32 @@ export function persistRuns(runs: StoredRun[]) {
   return runs.slice(0, MAX_RUNS);
 }
 
+/** Summaries of memories saved by the earlier single-loop simulator. Their stored data is left exactly as it was. */
+export function loadLegacyRuns(): LegacyRun[] {
+  const store = storage();
+  if (!store) return [];
+  try {
+    const data: unknown = JSON.parse(store.getItem(LEGACY_RUNS_KEY) ?? '[]');
+    if (!Array.isArray(data)) return [];
+    return data.flatMap((run): LegacyRun[] => {
+      const r = run as { version?: unknown; id?: unknown; name?: unknown; savedAt?: unknown; summary?: { duration?: unknown; delivered?: unknown; notes?: unknown } };
+      if (!r || r.version !== 3 || !isString(r.id, 80) || !isString(r.name, 70) || !isString(r.savedAt, 40) || !r.summary || !isNumber(r.summary.duration) || !isNumber(r.summary.delivered)) return [];
+      return [{ id: r.id, name: r.name, savedAt: r.savedAt, duration: r.summary.duration, delivered: r.summary.delivered, notes: isNumber(r.summary.notes) ? r.summary.notes : 0 }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function deleteLegacyRun(id: string) {
+  const store = storage();
+  if (!store) return;
+  const data: unknown = JSON.parse(store.getItem(LEGACY_RUNS_KEY) ?? '[]');
+  if (Array.isArray(data)) write(LEGACY_RUNS_KEY, JSON.stringify(data.filter((r) => (r as { id?: unknown })?.id !== id)));
+}
+
 export function downloadScenario(config: SimConfig) {
-  const blob = new Blob([JSON.stringify({ version: 1, kind: 'cat-track-scenario', config }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ version: 2, kind: 'cat-track-quarry-scenario', config }, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -232,10 +199,12 @@ export function downloadScenario(config: SimConfig) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
 export function parseScenario(text: string): SimConfig {
   if (text.length > 100000) throw new Error('Scenario file is too large. Maximum size is 100 KB.');
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new Error('This file is not valid JSON.'); }
-  if (!value || typeof value !== 'object' || !('kind' in value) || value.kind !== 'cat-track-scenario' || !('version' in value) || value.version !== 1 || !('config' in value)) throw new Error('This is not a supported Cat Track scenario file.');
+  if (value && typeof value === 'object' && 'kind' in value && value.kind === 'cat-track-scenario') throw new Error('This scenario was made for the earlier single-loop simulator (simulator-v1) and does not describe a quarry job.');
+  if (!value || typeof value !== 'object' || !('kind' in value) || value.kind !== 'cat-track-quarry-scenario' || !('version' in value) || value.version !== 2 || !('config' in value)) throw new Error('This is not a supported Cat Track quarry scenario file.');
   return validateConfig(value.config);
 }

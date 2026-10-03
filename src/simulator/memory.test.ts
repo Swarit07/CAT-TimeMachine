@@ -1,116 +1,116 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addNote, advance, applyConfig, createRun, gradeRoad, interpolateFrame, markBranch, metrics, step, wrapLerp } from './engine.ts';
-import { defaultConfig, limits, normalizeField, presets } from './model.ts';
-import type { NumericKey, SimState } from './model.ts';
-import { decodeRun, encodeRun, SAMPLE_EVERY, validateStoredRun } from './storage.ts';
+import { addNote, advance, createRun, step } from './engine.ts';
+import { defaultConfig, defaultRoads, limits, normalizeField, presets, roadSpeedLimits } from './model.ts';
+import type { NumericKey, SimConfig } from './model.ts';
+import { applyAction, branchRecording, recordAction, recordStep, replay, startRecording, stateAt } from './recording.ts';
+import type { Recording } from './recording.ts';
+import { lengthLimits, segments } from './site.ts';
+import { decodeRun, encodeRun, validateStoredRun } from './storage.ts';
 
-function record(config = defaultConfig, seconds = 900, edit?: (state: SimState) => SimState) {
-  let state = createRun(config);
-  const history = [state];
-  for (let i = 0; i < seconds; i++) {
-    state = step(state);
-    if (edit && i === Math.floor(seconds / 2)) state = edit(state);
-    history.push(state);
+const closedCut = (): SimConfig => { const roads = defaultRoads(); roads['narrow-cut'].open = false; return { ...defaultConfig, roads }; };
+
+function liveRun(seconds: number, actions: [number, (rec: Recording) => void][] = []) {
+  const rec = startRecording(defaultConfig);
+  const due = [...actions];
+  while (rec.end.time < seconds && rec.end.status === 'running') {
+    recordStep(rec);
+    while (due.length && due[0][0] === rec.end.time) due.shift()![1](rec);
   }
-  return history;
+  return rec;
 }
 
 test('defaults and presets sit on every field step grid so sliders and inputs agree', () => {
-  for (const config of [defaultConfig, ...presets.map((p) => p.config)]) {
-    for (const key of Object.keys(limits) as NumericKey[]) assert.equal(normalizeField(key, config[key]), config[key], `${key} = ${config[key]}`);
+  for (const c of [defaultConfig, ...presets.map((p) => p.config)]) {
+    for (const key of Object.keys(limits) as NumericKey[]) assert.equal(normalizeField(key, c[key]), c[key], `${key} = ${c[key]}`);
+    for (const seg of segments) {
+      const [min, max, step] = lengthLimits(seg);
+      const road = c.roads[seg.id];
+      assert.ok(road.length >= min && road.length <= max && (road.length - min) % step === 0, `${seg.id} length ${road.length}`);
+      assert.ok(road.speed >= roadSpeedLimits[0] && road.speed <= roadSpeedLimits[1]);
+    }
   }
 });
 
 test('typed values are clamped and snapped only when committed', () => {
-  assert.equal(normalizeField('roadLength', 1), 400);
-  assert.equal(normalizeField('roadLength', 1234), 1250);
+  assert.equal(normalizeField('target', 1), 100);
+  assert.equal(normalizeField('target', 2830), 2850);
   assert.equal(normalizeField('rainfall', 12.6), 13);
   assert.equal(normalizeField('drainage', 62), 60);
-  assert.equal(normalizeField('loaderRate', 99999), 900);
-  assert.equal(normalizeField('grade', NaN), 0);
+  assert.equal(normalizeField('crusherRate', 99999), 2000);
+  assert.equal(normalizeField('payload', NaN), 15);
 });
 
-test('notes pinned to an earlier moment stay chronological with unique ids', () => {
-  let state = advance(createRun(defaultConfig), 600);
-  state = addNote(state, 'Live observation');
-  state = addNote(state, 'Spotted ruts at the east bend', 120);
-  const times = state.events.map((e) => e.time);
-  assert.deepEqual(times, [...times].sort((a, b) => a - b));
-  assert.equal(state.events.find((e) => e.detail.includes('ruts'))?.time, 120);
-  assert.equal(new Set(state.events.map((e) => e.id)).size, state.events.length);
-  assert.equal(addNote(state, 'future', 99999).events.at(-1)?.time, state.time);
-});
-
-test('condition changes are described in plain language', () => {
-  const changed = applyConfig(createRun(defaultConfig), { ...defaultConfig, rainfall: 25, surface: 'clay' });
-  assert.match(changed.events.at(-1)!.detail, /Rainfall: 0 mm\/hr → 25 mm\/hr/);
-  assert.match(changed.events.at(-1)!.detail, /Road surface: gravel → clay/);
-});
-
-test('branching records how much later history was replaced', () => {
-  const branched = markBranch(advance(createRun(defaultConfig), 300), 420);
-  assert.equal(branched.events.at(-1)?.title, 'Branched from recorded history');
-  assert.match(branched.events.at(-1)!.detail, /7:00 of later history/);
-});
-
-test('machine positions interpolate forward across the loader seam', () => {
-  assert.equal(wrapLerp(786, 0, 0.5, 800), 793);
-  assert.equal(wrapLerp(100, 120, 0.25, 800), 105);
-  assert.equal(wrapLerp(790, 4, 1, 800), 4);
-  const a = advance(createRun(defaultConfig), 100), b = advance(a, 5);
-  const middle = interpolateFrame(a, b, 102.5);
-  assert.equal(middle.time, 102);
-  assert.equal(middle.delivered, a.delivered);
-  middle.trucks.forEach((truck, i) => assert.ok(truck.distance >= 0 && truck.distance < defaultConfig.roadLength, `truck ${i}`));
-});
-
-test('saved memories round-trip exact telemetry, reach the final second, and keep the full delivery ledger', () => {
-  const history = record(defaultConfig, 1237, (state) => addNote(gradeRoad(state), 'Graded after rain'));
-  const end = history.at(-1)!;
-  const stored = encodeRun(history, end.events, 'Baseline');
-  const run = decodeRun(stored);
-  assert.equal(run.frames.at(-1)!.time, 1237, 'final, non-multiple-of-five second is kept');
-  assert.ok(run.frames.every((frame, i) => i === run.frames.length - 1 || frame.time % SAMPLE_EVERY === 0));
-  assert.equal(stored.ledger.reduce((sum, [, tonnes]) => sum + tonnes, 0), end.delivered);
-  for (const frame of run.frames) {
-    const original = history[frame.time];
-    assert.equal(metrics(frame).production, metrics(original).production, `production at ${frame.time}`);
-    assert.equal(frame.delivered, original.delivered);
-    frame.trucks.forEach((truck, i) => {
-      assert.equal(truck.phase, original.trucks[i].phase);
-      assert.ok(Math.abs(truck.distance - original.trucks[i].distance) < 0.01);
-    });
+test('the recording reconstructs any second exactly, including after actions', () => {
+  const rec = liveRun(2400, [[700, (r) => { recordAction(r, { kind: 'config', at: 700, config: closedCut() }); }], [1301, (r) => { recordAction(r, { kind: 'treatment', at: 1301 }); }]]);
+  let straight = createRun(defaultConfig);
+  for (let t = 1; t <= 2400; t++) {
+    straight = step(straight);
+    if (t === 700) straight = applyAction(straight, { kind: 'config', at: 700, config: closedCut() });
+    if (t === 1301) straight = applyAction(straight, { kind: 'treatment', at: 1301 });
+    if (t % 97 === 0 || t === 700 || t === 1301) assert.deepEqual(stateAt(rec, t), straight, `second ${t}`);
   }
-  assert.equal(stored.configs.length, 2, 'only distinct configurations are stored');
-  assert.equal(stored.summary.notes, 1);
-  assert.equal(stored.summary.interventions, 1);
+});
+
+test('replaying the saved actions reproduces the live run, independent of how fast it was played', () => {
+  const live = liveRun(3000, [[900, (r) => { recordAction(r, { kind: 'config', at: 900, config: closedCut() }); }], [1500, (r) => { recordAction(r, { kind: 'note', at: 1500, pinned: 1200, text: 'Ring road is slower but steady' }); }]]);
+  const rebuilt = replay(live.config, live.actions, live.end.time);
+  assert.deepEqual(rebuilt.end, live.end);
+});
+
+test('branching keeps earlier history, drops the later path, and carries notes pinned before the branch', () => {
+  const rec = liveRun(3000, [[2500, (r) => { recordAction(r, { kind: 'note', at: 2500, pinned: 600, text: 'Queue formed at the cut' }); recordAction(r, { kind: 'note', at: 2500, pinned: 2400, text: 'Later observation' }); }]]);
+  const before = stateAt(rec, 1000);
+  const branch = branchRecording(rec, 1000);
+  assert.equal(branch.end.time, 1000);
+  assert.deepEqual(stateAt(branch, 700).trucks, stateAt(rec, 700).trucks);
+  assert.equal(branch.end.crusher.processed, before.crusher.processed);
+  assert.ok(branch.end.events.some((e) => e.detail === 'Queue formed at the cut' && e.time === 600));
+  assert.ok(!branch.end.events.some((e) => e.detail === 'Later observation'));
+  assert.equal(branch.end.events.at(-1)!.title, 'Branched from recorded history');
+  assert.ok(branch.actions.every((a) => a.at <= 1000));
+});
+
+test('saved memories are small, round-trip exactly, and reach the final second', () => {
+  const rec = liveRun(4 * 3600, [[1800, (r) => { recordAction(r, { kind: 'config', at: 1800, config: closedCut() }); }]]);
+  const stored = encodeRun(rec, 'Cut closed at 7:30');
+  assert.ok(JSON.stringify(stored).length < 60_000, `${JSON.stringify(stored).length} bytes`);
+  const decoded = decodeRun(JSON.parse(JSON.stringify(stored)));
+  assert.equal(decoded.replayable, true);
+  assert.equal(decoded.mismatch, false);
+  assert.equal(decoded.recording.end.time, rec.end.time);
+  assert.equal(stored.series.at(-1)![0], rec.end.time);
   assert.deepEqual(validateStoredRun(JSON.parse(JSON.stringify(stored))), stored);
 });
 
-test('a full one-hour, ten-truck memory stays small enough to keep several on one device', () => {
-  const history = record({ ...defaultConfig, fleetSize: 10, roadLength: 1600, loaderRate: 900 }, 3600);
-  const bytes = JSON.stringify(encodeRun(history, history.at(-1)!.events, 'Large fleet')).length;
-  assert.ok(bytes < 450_000, `${bytes} bytes`);
+test('memories from another engine version are kept but not replayed', () => {
+  const stored = encodeRun(liveRun(600), 'Old');
+  const decoded = decodeRun({ ...stored, engine: stored.engine + 1 });
+  assert.equal(decoded.replayable, false);
 });
 
 test('stored memories from untrusted browser storage are validated strictly', () => {
-  const history = record(defaultConfig, 200);
-  const valid = JSON.parse(JSON.stringify(encodeRun(history, history.at(-1)!.events, 'Valid')));
+  const valid = JSON.parse(JSON.stringify(encodeRun(liveRun(900, [[300, (r) => { recordAction(r, { kind: 'treatment', at: 300 }); }]]), 'Valid')));
   const broken = (mutate: (run: typeof valid) => void) => { const copy = structuredClone(valid); mutate(copy); return validateStoredRun(copy); };
   assert.ok(validateStoredRun(valid));
   assert.equal(validateStoredRun(null), null);
-  assert.equal(validateStoredRun('[]'), null);
-  assert.equal(broken((r) => { r.version = 2; }), null);
+  assert.equal(broken((r) => { r.version = 3; }), null);
   assert.equal(broken((r) => { r.name = ''; }), null);
-  assert.equal(broken((r) => { r.frames[3].pop(); }), null);
-  assert.equal(broken((r) => { r.frames[3][7] = 99999; }), null);
-  assert.equal(broken((r) => { r.frames[3][6] = 17; }), null);
-  assert.equal(broken((r) => { r.frames[3][2] = null; }), null);
-  assert.equal(broken((r) => { r.frames[4][0] = r.frames[3][0]; }), null);
-  assert.equal(broken((r) => { r.frames[0][1] = 5; }), null);
-  assert.equal(broken((r) => { r.configs[0].rainfall = 500; }), null);
+  assert.equal(broken((r) => { r.config.target = -5; }), null);
+  assert.equal(broken((r) => { r.actions.push({ kind: 'treatment', at: 10 }); }), null, 'actions out of order');
+  assert.equal(broken((r) => { r.actions.push({ kind: 'launch', at: 900 }); }), null, 'unknown action');
+  assert.equal(broken((r) => { r.actions.push({ kind: 'note', at: 900, pinned: 950, text: 'future' }); }), null, 'note pinned after it was written');
   assert.equal(broken((r) => { r.events[0].kind = 'prediction'; }), null);
-  assert.equal(broken((r) => { delete r.summary.delivered; }), null);
-  assert.equal(broken((r) => { r.ledger.push(['x', 1]); }), null);
+  assert.equal(broken((r) => { delete r.summary.processed; }), null);
+  assert.equal(broken((r) => { r.series.push([1, 2]); }), null);
+});
+
+test('notes pinned to an earlier moment stay chronological with unique ids', () => {
+  let s = advance(createRun(defaultConfig), 900);
+  s = addNote(s, 'Live observation');
+  s = addNote(s, 'Spotted ruts on the ring road', 120);
+  const times = s.events.map((e) => e.time);
+  assert.deepEqual(times, [...times].sort((a, b) => a - b));
+  assert.equal(s.events.find((e) => e.detail.includes('ruts'))?.time, 120);
+  assert.equal(new Set(s.events.map((e) => e.id)).size, s.events.length);
 });

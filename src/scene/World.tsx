@@ -4,14 +4,13 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { blendTruck } from '../simulator/engine';
 import type { SimConfig } from '../simulator/model';
 import type { Motion } from '../simulator/useSimulator';
-import { routeDimensions, routePoint } from '../simulator/route';
-import { Dust, Excavator, Fleet } from './Machines';
+import { nodes, segmentTable, segments } from '../simulator/site';
+import { Dust, Excavator, Fleet, fleetPose } from './Machines';
 import { phaseColor, phaseLabels } from '../simulator/phases';
 import type { Anchors, DustEmitter } from './Machines';
-import { Terrain } from './Terrain';
+import { PRODUCT_PILE, siteBounds, Terrain, WASTE_PILE } from './Terrain';
 
 export interface SceneStats { fps: number; frameMs: number; calls: number; triangles: number; geometries: number; textures: number }
 export type ViewName = 'overview' | 'loading' | 'haul' | 'dump';
@@ -46,42 +45,48 @@ function SceneUnavailable() {
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const ease = (t: number) => 1 - Math.pow(1 - t, 3);
 
-function viewFor(name: ViewName, config: SimConfig, aspect: number) {
-  const { a, b } = routeDimensions(config.roadLength);
-  if (name === 'loading') return { position: new THREE.Vector3(-a + 34, 30, 52), target: new THREE.Vector3(-a - 6, 3, -2) };
-  if (name === 'dump') return { position: new THREE.Vector3(a - 34, 30, 50), target: new THREE.Vector3(a + 8, 3, 0) };
-  if (name === 'haul') {
-    const gate = routePoint(config.roadLength * 0.28, config.roadLength);
-    return { position: new THREE.Vector3(gate.x + 46, 34, gate.z - 58), target: new THREE.Vector3(gate.x, 2, gate.z) };
-  }
-  // Fit the whole operation (loop, loading face, and tipping area) by projecting its outline,
-  // leaving headroom at the top of the frame for the measurement tiles.
-  const elevation = 0.6, yaw = 0.22;
-  const target = new THREE.Vector3(-a * 0.03, 0, -b * 0.08);
-  const outline: THREE.Vector3[] = [];
-  for (let i = 0; i < 24; i++) { const t = i / 24 * Math.PI * 2; outline.push(new THREE.Vector3(Math.cos(t) * (a + 8), 0, Math.sin(t) * (b + 8))); }
-  outline.push(new THREE.Vector3(-a - 40, 6, 0), new THREE.Vector3(a + 36, 8, 0));
-  const probe = new THREE.PerspectiveCamera(38, aspect, 1, a * 20);
+/** Site scale used for camera limits, fog, shadows, sky, and rain. */
+const bounds = siteBounds();
+export const SITE_RADIUS = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) / 2 + 80;
+const site = new THREE.Vector3(bounds.cx, 0, bounds.cz);
+
+const pt = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
+
+/** Frame a set of plan points from a three-quarter angle, leaving room at the top for the measurement tiles. */
+function fit(outline: THREE.Vector3[], aspect: number, elevation: number, yaw: number) {
+  const target = outline.reduce((sum, p) => sum.add(p), new THREE.Vector3()).multiplyScalar(1 / outline.length).setY(0);
+  const probe = new THREE.PerspectiveCamera(38, aspect, 1, 20000);
   const direction = new THREE.Vector3(Math.sin(yaw) * Math.cos(elevation), Math.sin(elevation), Math.cos(yaw) * Math.cos(elevation));
   const v = new THREE.Vector3();
-  let d = Math.max(a, b) * 1.2;
+  let d = 100;
   const place = () => { probe.position.copy(target).addScaledVector(direction, d); probe.lookAt(target); probe.updateMatrixWorld(); };
   for (let pass = 0; pass < 3; pass++) {
-    d = Math.max(a, b) * 1.2;
-    for (let step = 0; step < 60; step++) {
+    d = 100;
+    for (let step = 0; step < 80; step++) {
       place();
       if (outline.every((p) => { v.copy(p).project(probe); return Math.abs(v.x) < 0.9 && v.y > -0.86 && v.y < 0.5; })) break;
       d *= 1.05;
     }
-    // Centre the site in the free band below the tiles (tall screens leave vertical slack).
     let low = Infinity, high = -Infinity;
     for (const p of outline) { v.copy(p).project(probe); low = Math.min(low, v.y); high = Math.max(high, v.y); }
     const offset = (low + high) / 2 + 0.18;
     if (Math.abs(offset) < 0.04) break;
-    target.z -= offset * d * Math.tan(THREE.MathUtils.degToRad(19)) / Math.sin(elevation);
+    target.addScaledVector(new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), offset * d * Math.tan(THREE.MathUtils.degToRad(19)) / Math.sin(elevation));
   }
   place();
   return { position: probe.position.clone(), target };
+}
+
+function viewFor(name: ViewName, config: SimConfig, aspect: number) {
+  if (name === 'loading') return fit([pt(nodes.north.x, nodes.north.z), pt(nodes.west.x, nodes.west.z), pt(nodes['pit-junction'].x, nodes['pit-junction'].z), pt(nodes.north.x - 60, nodes.north.z - 40), pt(nodes.west.x - 60, nodes.west.z + 40)], aspect, 0.62, 0.5);
+  if (name === 'haul') {
+    const cut = segmentTable('narrow-cut', config.roads['narrow-cut'].length).points;
+    return fit([cut[0], cut[Math.floor(cut.length / 2)], cut.at(-1)!].map((p) => pt(p.x, p.z)), aspect, 0.55, -0.6);
+  }
+  if (name === 'dump') return fit([pt(nodes.crusher.x - 60, nodes.crusher.z), pt(PRODUCT_PILE.x + 30, PRODUCT_PILE.z + 30), pt(nodes.crusher.x, nodes.crusher.z - 50), pt(nodes['cut-top'].x + 80, nodes['cut-top'].z + 30)], aspect, 0.55, 0.3);
+  const outline = [...Object.values(nodes).map((n) => pt(n.x, n.z)), pt(PRODUCT_PILE.x, PRODUCT_PILE.z), pt(WASTE_PILE.x, WASTE_PILE.z)];
+  for (const seg of segments) { const t = segmentTable(seg.id, config.roads[seg.id].length).points; outline.push(pt(t[Math.floor(t.length / 2)].x, t[Math.floor(t.length / 2)].z)); }
+  return fit(outline, aspect, 0.82, 0.18);
 }
 
 function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, reducedMotion }: Pick<Props, 'config' | 'motionRef' | 'view' | 'follow' | 'selected' | 'onFollowEnd' | 'reducedMotion'>) {
@@ -101,8 +106,6 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
   const tween = useRef<{ fromP: THREE.Vector3; fromT: THREE.Vector3; toP: THREE.Vector3; toT: THREE.Vector3; t: number; duration: number } | null>(null);
   const followRef = useRef(follow);
   const lookAhead = useMemo(() => ({ position: new THREE.Vector3(), target: new THREE.Vector3() }), []);
-  const { a } = routeDimensions(config.roadLength);
-
   useEffect(() => { followRef.current = follow; controls.enabled = !follow; }, [follow, controls]);
   const userMoved = useRef(false);
   useEffect(() => {
@@ -110,7 +113,7 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
     controls.addEventListener('start', stop);
     return () => { controls.removeEventListener('start', stop); controls.dispose(); };
   }, [controls, onFollowEnd]);
-  useEffect(() => { controls.maxDistance = a * 5; (camera as THREE.PerspectiveCamera).far = a * 16; camera.updateProjectionMatrix(); }, [a, camera, controls]);
+  useEffect(() => { controls.maxDistance = SITE_RADIUS * 4; (camera as THREE.PerspectiveCamera).far = SITE_RADIUS * 14; camera.updateProjectionMatrix(); }, [camera, controls]);
 
   // Camera moves are short, eased tweens; reduced motion snaps directly.
   const first = useRef(true);
@@ -126,7 +129,7 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
     tween.current = { fromP: camera.position.clone(), fromT: controls.target.clone(), toP: goal.position, toT: goal.target, t: 0, duration };
     userMoved.current = false;
     // Only an explicit view request or a new site layout moves the camera; condition edits do not.
-  }, [view.nonce, view.name, config.roadLength, config.bottleneck]);
+  }, [view.nonce, view.name, segments.map((seg) => config.roads[seg.id].length).join('|')]);
 
   // Keep a requested framing when the stage is resized, unless the person has taken the camera.
   useEffect(() => {
@@ -143,9 +146,7 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
     if (follow && selected && motion) {
       const index = motion.to.trucks.findIndex((t) => t.id === selected);
       if (index >= 0) {
-        const b = motion.to.trucks[index], a0 = motion.from.trucks[index]?.id === b.id ? motion.from.trucks[index] : b;
-        const truck = blendTruck(a0, b, motion.alpha, motion.to.config.roadLength);
-        const p = routePoint(truck.distance, motion.to.config.roadLength);
+        const p = fleetPose(motion, index);
         const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
         lookAhead.target.set(p.x + fx * 6, 3, p.z + fz * 6);
         lookAhead.position.set(p.x - fx * 30 + fz * 14, 19, p.z - fz * 30 - fx * 14);
@@ -170,11 +171,11 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
 const sky = { day: new THREE.Color('#9fbfd6'), dayHorizon: new THREE.Color('#e4dccb'), dusk: new THREE.Color('#6f86a8'), duskHorizon: new THREE.Color('#f0b885'), rain: new THREE.Color('#7e8b92'), rainHorizon: new THREE.Color('#aeb2ad') };
 
 /** Sun follows the simulated clock; rainfall dims and cools the light. */
-function Atmosphere({ config, motionRef, economy, lampsRef }: { config: SimConfig; motionRef: RefObject<Motion>; economy: boolean; lampsRef: RefObject<THREE.MeshBasicMaterial | null> }) {
+function Atmosphere({ motionRef, economy, lampsRef }: { motionRef: RefObject<Motion>; economy: boolean; lampsRef: RefObject<THREE.MeshBasicMaterial | null> }) {
   const { scene, gl, camera } = useThree();
   const sun = useRef<THREE.DirectionalLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
-  const { a, b } = routeDimensions(config.roadLength);
+  const a = SITE_RADIUS;
   const dome = useMemo(() => new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() } },
@@ -204,7 +205,9 @@ function Atmosphere({ config, motionRef, economy, lampsRef }: { config: SimConfi
     const azimuth = -1.25 + day * 2.5;
     const rain = clamp(to.config.rainfall / 28, 0, 1);
     const distance = a * 2;
-    sun.current.position.set(Math.sin(azimuth) * Math.cos(elevation) * distance, Math.sin(elevation) * distance, Math.cos(azimuth) * Math.cos(elevation) * distance * 0.8 + b * 0.4);
+    sun.current.position.set(site.x + Math.sin(azimuth) * Math.cos(elevation) * distance, Math.sin(elevation) * distance, site.z + Math.cos(azimuth) * Math.cos(elevation) * distance * 0.8);
+    sun.current.target.position.copy(site);
+    sun.current.target.updateMatrixWorld();
     warm.set('#ffb977').lerp(noon, clamp(height * 1.4, 0, 1));
     sun.current.color.copy(warm);
     sun.current.intensity = (0.55 + 2.05 * height) * (1 - rain * 0.6);
@@ -216,32 +219,31 @@ function Atmosphere({ config, motionRef, economy, lampsRef }: { config: SimConfi
     dome.uniforms.horizon.value.copy(horizon);
     fog.color.copy(horizon);
     // Fog follows the viewing distance, so a far phone framing or a close-up both stay legible.
-    const viewing = Math.max(a * 0.8, camera.position.length());
+    const viewing = Math.max(a * 0.8, camera.position.distanceTo(site));
     fog.near = viewing * (1.05 - rain * 0.4);
     fog.far = viewing * (3.2 - rain * 1.3);
     if (lampsRef.current) lampsRef.current.color.setScalar(dusk > 0.55 || rain > 0.6 ? 1.6 : 0.55);
   });
 
   return <>
-    <mesh scale={a * 7} renderOrder={-1} material={dome}><sphereGeometry args={[1, 32, 16]} /></mesh>
+    <mesh scale={a * 7} position={[site.x, 0, site.z]} renderOrder={-1} material={dome}><sphereGeometry args={[1, 32, 16]} /></mesh>
     <hemisphereLight ref={hemi} args={['#dbe7ee', '#7a6748', 0.8]} />
     <directionalLight ref={sun} castShadow={!economy} intensity={2.4}
-      shadow-mapSize-width={2048} shadow-mapSize-height={2048}
-      shadow-camera-left={-a * 1.5} shadow-camera-right={a * 1.5} shadow-camera-top={a * 1.25} shadow-camera-bottom={-a * 1.25}
+      shadow-mapSize-width={3072} shadow-mapSize-height={3072}
+      shadow-camera-left={-a * 1.15} shadow-camera-right={a * 1.15} shadow-camera-top={a * 1.0} shadow-camera-bottom={-a * 1.0}
       shadow-camera-near={1} shadow-camera-far={a * 5} shadow-bias={-0.0004} shadow-normalBias={0.35} />
   </>;
 }
 
 /** Wall-clock rain streaks around the operation; intensity follows configured rainfall. */
-function Rain({ config, motionRef, economy, reducedMotion }: { config: SimConfig; motionRef: RefObject<Motion>; economy: boolean; reducedMotion: boolean }) {
+function Rain({ motionRef, economy, reducedMotion }: { motionRef: RefObject<Motion>; economy: boolean; reducedMotion: boolean }) {
   const MAX = economy ? 900 : 2400;
-  const { a, b } = routeDimensions(config.roadLength);
   const lines = useRef<THREE.LineSegments>(null);
   const field = useMemo(() => {
     const seeds = new Float32Array(MAX * 3);
-    for (let i = 0; i < MAX; i++) seeds.set([(Math.random() - 0.5) * a * 2.8, Math.random() * 80, (Math.random() - 0.5) * b * 3.2], i * 3);
+    for (let i = 0; i < MAX; i++) seeds.set([site.x + (Math.random() - 0.5) * SITE_RADIUS * 2.4, Math.random() * 80, site.z + (Math.random() - 0.5) * SITE_RADIUS * 2], i * 3);
     return seeds;
-  }, [MAX, a, b]);
+  }, [MAX]);
   const geometry = useMemo(() => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX * 6), 3).setUsage(THREE.DynamicDrawUsage));
@@ -344,11 +346,6 @@ export const World = memo(function World(props: Props) {
   const dust = useRef<DustEmitter | null>(null);
   const hovered = useRef<string | null>(null);
   const lamps = useRef<THREE.MeshBasicMaterial | null>(null);
-  const { a } = routeDimensions(config.roadLength);
-  useEffect(() => {
-    anchors.set('loading', new THREE.Vector3(-a - 4, 15, -16));
-    anchors.set('dump', new THREE.Vector3(a + 19, 15, 2));
-  }, [anchors, a]);
   const truckIds = useMemo(() => Array.from({ length: config.fleetSize }, (_, i) => `T-${String(i + 1).padStart(2, '0')}`), [config.fleetSize]);
   const webgl = useMemo(() => {
     try { const canvas = document.createElement('canvas'); return !!(canvas.getContext('webgl2')); } catch { return false; }
@@ -358,14 +355,15 @@ export const World = memo(function World(props: Props) {
   return <div className="scene-root">
     <SceneBoundary>
       <Canvas shadows={economy ? false : 'percentage'} dpr={economy ? 1 : [1, 1.75]} gl={{ antialias: true, powerPreference: 'high-performance' }}
-        camera={{ fov: 38, near: 1, far: a * 16, position: [a * 0.6, a * 1.2, a * 1.8] }}
+        camera={{ fov: 38, near: 1, far: SITE_RADIUS * 14, position: [site.x + SITE_RADIUS * 0.6, SITE_RADIUS * 1.2, site.z + SITE_RADIUS * 1.8] }}
         onPointerMissed={() => onSelect(null)} aria-label="3D view of the simulated haul operation">
-        <Atmosphere config={config} motionRef={motionRef} economy={economy} lampsRef={lamps} />
+        <Atmosphere motionRef={motionRef} economy={economy} lampsRef={lamps} />
         <Terrain config={config} motionRef={motionRef} anchors={anchors} lampsRef={lamps} />
-        <Excavator motionRef={motionRef} roadLength={config.roadLength} anchors={anchors} />
+        <Excavator id="north" motionRef={motionRef} anchors={anchors} />
+        <Excavator id="west" motionRef={motionRef} anchors={anchors} />
         <Fleet motionRef={motionRef} fleetSize={config.fleetSize} selected={selected} hovered={hovered} onSelect={onSelect} anchors={anchors} dust={dust} economy={economy} />
         <Dust emitter={dust} />
-        <Rain config={config} motionRef={motionRef} economy={economy} reducedMotion={reducedMotion} />
+        <Rain motionRef={motionRef} economy={economy} reducedMotion={reducedMotion} />
         <CameraRig config={config} motionRef={motionRef} view={props.view} follow={props.follow} selected={selected} onFollowEnd={props.onFollowEnd} reducedMotion={reducedMotion} />
         <LabelProjector anchors={anchors} layer={layer} motionRef={motionRef} selected={selected} />
         <Stats onStats={props.onStats} onLowFps={props.onLowFps} economy={economy} />
@@ -375,10 +373,16 @@ export const World = memo(function World(props: Props) {
       {truckIds.map((id) => <button key={id} type="button" data-anchor={id} className={`scene-label truck ${selected === id ? 'is-selected' : ''}`} onClick={() => onSelect(id)} tabIndex={-1}>
         <i /><b>{id}</b><span data-status />
       </button>)}
-      <span data-anchor="E-01" data-kind="machine" className="scene-label machine"><b>E-01</b><span>Excavator</span></span>
-      <span data-anchor="loading" className="scene-label zone">Loading face</span>
-      <span data-anchor="dump" className="scene-label zone">Tipping area</span>
-      {config.bottleneck && <span data-anchor="gate" className="scene-label zone warn">Road restriction</span>}
+      <span data-anchor="E-north" data-kind="machine" className="scene-label machine"><b>E-01</b><span>North excavator</span></span>
+      <span data-anchor="E-west" data-kind="machine" className="scene-label machine"><b>E-02</b><span>West excavator</span></span>
+      <span data-anchor="north" className="scene-label zone">North pit</span>
+      <span data-anchor="west" className="scene-label zone">West face</span>
+      <span data-anchor="crusher" className="scene-label zone">Primary crusher</span>
+      <span data-anchor="product" className="scene-label zone">Product stockpile</span>
+      <span data-anchor="waste" className="scene-label zone">Waste dump</span>
+      <span data-anchor="ready" className="scene-label zone">Ready line</span>
+      <span data-anchor="ring" className="scene-label zone">Ring road</span>
+      <span data-anchor="narrow-cut" className={`scene-label zone ${config.roads['narrow-cut'].open ? '' : 'warn'}`}>{config.roads['narrow-cut'].open ? 'Narrow cut · single lane' : 'Narrow cut · closed'}</span>
     </div>
   </div>;
 });
