@@ -79,7 +79,7 @@ M2 replaces the central schematic with a procedural 3D site: excavator, three ha
 
 ## Git and deployment
 
-This is a local Git repository on `main`. No remote repository or deployment has been created.
+The project uses branch `main` with `origin` pointing to [Swarit07/ProductSpaceHackathon](https://github.com/Swarit07/ProductSpaceHackathon). No deployment has been created.
 
 The production output is the `dist/` directory. For a future Vercel deployment, installing the CLI with `npm i -g vercel` enables deployment and log commands. It is not needed to develop or present this local prototype.
 
