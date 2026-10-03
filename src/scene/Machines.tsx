@@ -1,101 +1,357 @@
-import { memo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
-import { useFrame } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
+import { useFrame, useThree } from '@react-three/fiber';
+import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { SimState } from '../simulator/model';
+import { blendTruck } from '../simulator/engine';
+import type { Motion } from '../simulator/useSimulator';
 import { routeDimensions, routePoint } from '../simulator/route';
+import { PartBuilder, softSprite } from './geometry';
 
-function Box({ position, size, color, metal = 0 }: { position: [number, number, number]; size: [number, number, number]; color: string; metal?: number }) {
-  return <mesh position={position} castShadow receiveShadow><boxGeometry args={size} /><meshStandardMaterial color={color} metalness={metal} roughness={metal ? .45 : .8} /></mesh>;
+export const MAX_FLEET = 10;
+export type Anchors = Map<string, THREE.Vector3>;
+
+const PAINT = '#e3a52c', PAINT_DARK = '#c58a1f', STEEL = '#3a3c3a', IRON = '#262725', GLASS = '#22343a', GREY = '#8a8c86';
+const ROAD_Y = 0.14;
+const WHEEL_RADIUS = 1.32;
+const BED_PIVOT = new THREE.Vector3(0, 2.75, -4.35);
+const WHEELS: [number, number][] = [[-2.55, 2.85], [2.55, 2.85], [-1.72, -2.65], [-2.72, -2.65], [1.72, -2.65], [2.72, -2.65]];
+
+/** Generic rigid-frame haul truck. Local +z is forward; origin on the ground. No manufacturer branding. */
+function buildTruck() {
+  const body = new PartBuilder()
+    .box([2.3, 0.8, 9.2], [0, 1.65, -0.2], IRON)
+    .box([4.4, 0.85, 1.0], [0, 1.45, -2.65], IRON)
+    .box([5.1, 0.42, 1.1], [0, 2.25, 4.45], PAINT_DARK)
+    .box([2.7, 1.7, 2.7], [0, 2.95, 3.15], PAINT)
+    .box([2.3, 1.35, 0.14], [0, 2.85, 4.55], '#1d1e1c')
+    .box([5.2, 0.24, 2.4], [0, 3.92, 3.35], PAINT)
+    .box([1.95, 1.75, 2.05], [-1.5, 4.95, 3.25], PAINT)
+    .box([1.7, 0.95, 0.06], [-1.5, 5.25, 4.29], GLASS)
+    .box([0.06, 0.95, 1.65], [-2.49, 5.25, 3.25], GLASS)
+    .box([0.06, 0.95, 1.65], [-0.51, 5.25, 3.25], GLASS)
+    .box([2.15, 0.14, 2.25], [-1.5, 5.89, 3.25], PAINT_DARK)
+    .box([0.7, 1.05, 0.7], [1.55, 4.5, 2.7], GREY)
+    .cylinder(0.14, 0.14, 1.3, 6, [1.55, 5.6, 2.7], '#4d4e4a')
+    .box([5.0, 0.06, 0.06], [0, 4.85, 4.5], PAINT_DARK)
+    .box([0.06, 0.9, 0.06], [2.45, 4.4, 4.5], PAINT_DARK)
+    .box([0.06, 0.9, 0.06], [-2.45, 4.4, 4.5], PAINT_DARK)
+    .box([0.75, 0.08, 2.5], [2.25, 3.1, 4.75], GREY, [0.9, 0, 0])
+    .box([1.35, 0.22, 2.7], [-2.55, 2.95, 2.85], PAINT)
+    .box([1.35, 0.22, 2.7], [2.55, 2.95, 2.85], PAINT)
+    .box([0.5, 1.6, 0.5], [-1.15, 2.3, 2.85], GREY)
+    .box([0.5, 1.6, 0.5], [1.15, 2.3, 2.85], GREY)
+    .box([0.35, 0.35, 0.35], [-1.5, 6.07, 3.25], '#e7782d')
+    .build();
+  // Open-topped dump body: floor, flared side walls, bulkhead, and canopy over the cab.
+  const bed = new PartBuilder()
+    .box([5.3, 0.32, 8.1], [0, 0.0, 3.85], PAINT_DARK)
+    .box([5.0, 0.06, 7.8], [0, 0.19, 3.85], '#8a6a36')
+    .box([0.22, 2.25, 8.1], [-2.72, 1.2, 3.85], PAINT, [0, 0, 0.1])
+    .box([0.22, 2.25, 8.1], [2.72, 1.2, 3.85], PAINT, [0, 0, -0.1])
+    .box([0.42, 0.24, 8.2], [-2.86, 2.32, 3.85], PAINT_DARK)
+    .box([0.42, 0.24, 8.2], [2.86, 2.32, 3.85], PAINT_DARK)
+    .box([5.9, 2.7, 0.3], [0, 1.5, 7.85], PAINT)
+    .box([5.9, 0.24, 2.9], [0, 2.95, 9.15], PAINT_DARK)
+    .box([0.16, 2.0, 0.22], [-3.0, 1.15, 1.6], PAINT_DARK).box([0.16, 2.0, 0.22], [3.0, 1.15, 1.6], PAINT_DARK)
+    .box([0.16, 2.0, 0.22], [-3.0, 1.15, 4.0], PAINT_DARK).box([0.16, 2.0, 0.22], [3.0, 1.15, 4.0], PAINT_DARK)
+    .box([0.16, 2.0, 0.22], [-3.0, 1.15, 6.4], PAINT_DARK).box([0.16, 2.0, 0.22], [3.0, 1.15, 6.4], PAINT_DARK)
+    .box([5.4, 0.5, 0.4], [0, 0.35, -0.05], STEEL)
+    .build();
+  // Hollow-bed interior is suggested by a darker floor; the load sits on top of it.
+  const load = new PartBuilder().taper([5.0, 1.7, 7.3], [0, 0.85, 0], '#8e7553', [0.62, 0.8]).build();
+  const lights = new PartBuilder()
+    .box([0.55, 0.28, 0.08], [-1.75, 3.35, 4.56], '#fff3cf').box([0.55, 0.28, 0.08], [1.75, 3.35, 4.56], '#fff3cf')
+    .box([0.3, 0.3, 0.3], [-1.5, 6.07, 3.25], '#ffb347')
+    .build();
+  const wheel = new PartBuilder()
+    .cylinder(WHEEL_RADIUS, WHEEL_RADIUS, 0.92, 22, [0, 0, 0], '#1f201e', [0, 0, Math.PI / 2])
+    .cylinder(WHEEL_RADIUS * 0.9, WHEEL_RADIUS * 0.9, 0.96, 22, [0, 0, 0], '#2a2b28', [0, 0, Math.PI / 2])
+    .cylinder(0.72, 0.72, 0.98, 10, [0, 0, 0], '#b9892e', [0, 0, Math.PI / 2])
+    .box([0.98, 0.16, 0.5], [0, WHEEL_RADIUS - 0.04, 0], '#1a1a18')
+    .build();
+  return { body, bed, load, lights, wheel };
 }
 
-export const HaulTruck = memo(function HaulTruck({ id, frameRef, selected, onSelect, labels, playing }: { id: string; frameRef: RefObject<SimState>; selected: boolean; onSelect: (id: string) => void; labels: boolean; playing: boolean }) {
-  const group = useRef<THREE.Group>(null);
-  const bed = useRef<THREE.Group>(null);
-  const load = useRef<THREE.Mesh>(null);
-  const wheels = useRef<THREE.Group>(null);
-  const target = useRef(new THREE.Vector3());
-  useFrame((_, delta) => {
-    const frame = frameRef.current;
-    const truck = frame.trucks.find((t) => t.id === id);
-    if (!truck || !group.current) return;
-    const p = routePoint(truck.distance, frame.config.roadLength);
-    target.current.set(p.x, .32, p.z);
-    if (playing) group.current.position.lerp(target.current, 1 - Math.exp(-delta * 18));
-    else group.current.position.copy(target.current);
-    group.current.rotation.y = p.heading;
-    if (bed.current) bed.current.rotation.x = truck.phase === 'dumping' ? -Math.sin(Math.min(1, truck.phaseSeconds / frame.config.dumpTime) * Math.PI) * .72 : 0;
-    if (load.current) { load.current.visible = truck.payload > .1; load.current.scale.y = Math.max(.01, truck.payload / frame.config.truckCapacity); }
-    if (wheels.current) wheels.current.children.forEach((wheel) => { wheel.rotation.x = truck.distance / 1.35; });
+
+
+interface FleetProps {
+  motionRef: RefObject<Motion>;
+  fleetSize: number;
+  selected: string | null;
+  hovered: RefObject<string | null>;
+  onSelect: (id: string) => void;
+  anchors: Anchors;
+  dust: RefObject<DustEmitter | null>;
+  economy: boolean;
+}
+
+const m = new THREE.Matrix4(), bedM = new THREE.Matrix4(), tmp = new THREE.Matrix4(), loadM = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1);
+const identity = new THREE.Quaternion(), loadOffset = new THREE.Vector3(0, 0.25, 3.85), loadScale = new THREE.Vector3(1, 1, 1);
+const yAxis = new THREE.Vector3(0, 1, 0), xAxis = new THREE.Vector3(1, 0, 0);
+const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+const smooth = (edge0: number, edge1: number, x: number) => { const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0))); return t * t * (3 - 2 * t); };
+
+export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hovered, onSelect, anchors, dust, economy }: FleetProps) {
+  const parts = useMemo(buildTruck, []);
+  const body = useRef<THREE.InstancedMesh>(null);
+  const bed = useRef<THREE.InstancedMesh>(null);
+  const load = useRef<THREE.InstancedMesh>(null);
+  const lights = useRef<THREE.InstancedMesh>(null);
+  const wheels = useRef<THREE.InstancedMesh>(null);
+  const ring = useRef<THREE.Mesh>(null);
+  const hoverRing = useRef<THREE.Mesh>(null);
+  const paint = useMemo(() => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.12, envMapIntensity: 0.9 }), []);
+  const rubber = useMemo(() => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.05 }), []);
+  const soil = useMemo(() => new THREE.MeshStandardMaterial({ color: '#9a7f5a', roughness: 1, flatShading: true }), []);
+  const glow = useMemo(() => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), []);
+  useEffect(() => () => { Object.values(parts).forEach((g) => g.dispose()); [paint, rubber, soil, glow].forEach((mat) => mat.dispose()); }, [parts, paint, rubber, soil, glow]);
+
+  useFrame((state, delta) => {
+    const motion = motionRef.current;
+    if (!motion || !body.current || !bed.current || !load.current || !lights.current || !wheels.current) return;
+    const { from, to, alpha } = motion;
+    const length = to.config.roadLength;
+    const capacity = to.config.truckCapacity;
+    const count = Math.min(MAX_FLEET, to.trucks.length);
+    const dry = to.wetness < 0.38;
+    for (let i = 0; i < count; i++) {
+      const b = to.trucks[i];
+      const a = from.trucks[i] && from.trucks[i].id === b.id ? from.trucks[i] : b;
+      const truck = blendTruck(a, b, alpha, length);
+      const p = routePoint(truck.distance, length);
+      const progress = truck.phase === 'dumping' ? Math.min(1, truck.phaseSeconds / to.config.dumpTime) : 0;
+      // At the tipping area the truck turns its tail to the stockpile, tips, then rejoins the loop.
+      const turn = truck.phase === 'dumping' ? smooth(0, 0.18, progress) * (1 - smooth(0.86, 1, progress)) : 0;
+      const heading = p.heading + turn * Math.PI / 2;
+      const px = p.x - Math.cos(p.heading) * turn * 3.5, pz = p.z + Math.sin(p.heading) * turn * 3.5;
+      q.setFromAxisAngle(yAxis, heading);
+      m.compose(v.set(px, ROAD_Y, pz), q, s);
+      body.current.setMatrixAt(i, m);
+      lights.current.setMatrixAt(i, m);
+      const tipping = Math.max(0, Math.min(1, (progress - 0.2) / 0.64));
+      const tilt = Math.sin(tipping * Math.PI) * 0.92;
+      bedM.copy(m).multiply(tmp.makeTranslation(BED_PIVOT.x, BED_PIVOT.y, BED_PIVOT.z)).multiply(tmp.makeRotationAxis(xAxis, -tilt));
+      bed.current.setMatrixAt(i, bedM);
+      const fill = truck.payload / capacity * (truck.phase === 'dumping' ? 1 - smooth(0.32, 0.68, tipping) : 1);
+      if (fill > 0.02) { loadScale.y = Math.max(0.05, fill); load.current.setMatrixAt(i, loadM.copy(bedM).multiply(tmp.compose(loadOffset, identity, loadScale))); }
+      else load.current.setMatrixAt(i, hidden);
+      const spin = truck.distance / WHEEL_RADIUS;
+      for (let w = 0; w < WHEELS.length; w++) {
+        tmp.makeRotationAxis(xAxis, spin).setPosition(WHEELS[w][0], WHEEL_RADIUS, WHEELS[w][1]);
+        wheels.current.setMatrixAt(i * WHEELS.length + w, bedM.copy(m).multiply(tmp));
+      }
+      let anchor = anchors.get(b.id);
+      if (!anchor) { anchor = new THREE.Vector3(); anchors.set(b.id, anchor); }
+      anchor.set(px, 9.8, pz);
+      if (!economy && dust.current && dry && truck.speed > 6 && Math.random() < delta * truck.speed * 0.32) {
+        const back = -4.4, side = (Math.random() - 0.5) * 4.6;
+        dust.current.emit(px + Math.sin(heading) * back + Math.cos(heading) * side, 0.8, pz + Math.cos(heading) * back - Math.sin(heading) * side, 3.2 + truck.speed / 10, 0.32 * (1 - to.wetness * 2));
+      }
+      if (!economy && dust.current && tipping > 0.35 && tipping < 0.75 && Math.random() < delta * 7 * (1 - to.wetness)) {
+        dust.current.emit(px - Math.sin(heading) * 9 + (Math.random() - 0.5) * 5, 1.5, pz - Math.cos(heading) * 9 + (Math.random() - 0.5) * 5, 7, 0.4);
+      }
+    }
+    for (const mesh of [body.current, bed.current, load.current, lights.current]) { mesh.count = count; mesh.instanceMatrix.needsUpdate = true; mesh.boundingSphere = null; }
+    wheels.current.count = count * WHEELS.length;
+    wheels.current.instanceMatrix.needsUpdate = true;
+    for (const [id] of anchors) if (!to.trucks.some((t) => t.id === id)) anchors.delete(id);
+
+    const place = (mesh: THREE.Mesh | null, id: string | null, pulse: boolean) => {
+      if (!mesh) return;
+      const anchor = id ? anchors.get(id) : undefined;
+      mesh.visible = !!anchor;
+      if (anchor) {
+        mesh.position.set(anchor.x, ROAD_Y + 0.08, anchor.z);
+        const k = pulse ? 1 + Math.sin(state.clock.elapsedTime * 3.2) * 0.05 : 1;
+        mesh.scale.setScalar(k);
+      }
+    };
+    place(ring.current, selected, true);
+    place(hoverRing.current, hovered.current && hovered.current !== selected ? hovered.current : null, false);
   });
-  return <group ref={group} onClick={(event) => { event.stopPropagation(); onSelect(id); }}>
-    {selected && <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, .05, 0]}><ringGeometry args={[7, 7.3, 48]} /><meshBasicMaterial color="#ffd269" transparent opacity={.9} side={THREE.DoubleSide} /></mesh>}
-    <Box position={[0, 2, 0]} size={[3.7, .85, 9.6]} color="#3c4140" metal={.3} />
-    <Box position={[0, 2.8, 2.8]} size={[4.3, 1, 4]} color="#c88926" />
-    <Box position={[-.65, 4.6, 3.5]} size={[2.65, 2.7, 2.8]} color="#d49b39" />
-    <Box position={[-.65, 4.9, 4.94]} size={[2.25, 1.45, .1]} color="#293f44" metal={.35} />
-    <Box position={[-2.02, 4.9, 3.5]} size={[.08, 1.4, 2.1]} color="#324b50" metal={.35} />
-    <Box position={[-.65, 6.08, 3.45]} size={[3, .25, 3.15]} color="#e7ad4c" />
-    <Box position={[1.5, 4, 3.2]} size={[1.5, 1.5, 3.2]} color="#bd8226" />
-    <Box position={[0, 2.55, 5.2]} size={[5, .4, .4]} color="#434a48" metal={.3} />
-    {[-1.7, 1.7].map((x) => <Box key={x} position={[x, 3.05, 4.85]} size={[.65, .32, .12]} color="#fff0c3" />)}
-    <group ref={wheels}>{[-2.5, 2.5].flatMap((x) => [-3.6, -1, 3.1].map((z) => <group key={`${x}-${z}`} position={[x, 1.38, z]}>
-      <mesh rotation={[0, 0, Math.PI / 2]} castShadow><cylinderGeometry args={[1.35, 1.35, 1.25, 16]} /><meshStandardMaterial color="#242724" roughness={1} /></mesh>
-      <mesh rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[.69, .69, 1.31, 12]} /><meshStandardMaterial color="#9e7837" metalness={.3} roughness={.7} /></mesh>
-      <Box position={[0, 1.24, 0]} size={[1.27, .14, .3]} color="#3b3b31" />
-    </group>))}</group>
-    <group ref={bed} position={[0, 3, -5.2]}>
-      <Box position={[0, .15, 2.9]} size={[4.8, .4, 6.1]} color="#be872c" />
-      <Box position={[-2.3, 1.1, 2.9]} size={[.28, 1.8, 6.1]} color="#d69c39" />
-      <Box position={[2.3, 1.1, 2.9]} size={[.28, 1.8, 6.1]} color="#d69c39" />
-      <Box position={[0, 1.3, 5.9]} size={[4.8, 2.2, .28]} color="#cc9438" />
-      <Box position={[0, .7, 0]} size={[4.8, 1, .25]} color="#bf882b" />
-      <mesh ref={load} position={[0, .9, 2.8]} castShadow><boxGeometry args={[4.1, 1.4, 5.3]} /><meshStandardMaterial color="#958060" roughness={1} /></mesh>
-    </group>
-    {labels && <Html position={[0, 8, 0]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}><span className={`sim-machine-label ${selected ? 'selected' : ''}`}>{id}</span></Html>}
+
+  const idFor = (event: ThreeEvent<PointerEvent | MouseEvent>) => {
+    const index = event.instanceId;
+    const to = motionRef.current?.to;
+    return index !== undefined && to?.trucks[index] ? to.trucks[index].id : null;
+  };
+
+  const capacity = fleetSize;
+  return <group>
+    <instancedMesh ref={body} args={[parts.body, paint, MAX_FLEET]} count={capacity} castShadow receiveShadow frustumCulled={false}
+      onClick={(event) => { const id = idFor(event); if (id) { event.stopPropagation(); onSelect(id); } }}
+      onPointerMove={(event) => { const id = idFor(event); if (id) { event.stopPropagation(); hovered.current = id; document.body.style.cursor = 'pointer'; } }}
+      onPointerOut={() => { hovered.current = null; document.body.style.cursor = ''; }} />
+    <instancedMesh ref={bed} args={[parts.bed, paint, MAX_FLEET]} count={capacity} castShadow receiveShadow frustumCulled={false}
+      onClick={(event) => { const id = idFor(event); if (id) { event.stopPropagation(); onSelect(id); } }} />
+    <instancedMesh ref={load} args={[parts.load, soil, MAX_FLEET]} count={capacity} castShadow frustumCulled={false} />
+    <instancedMesh ref={lights} args={[parts.lights, glow, MAX_FLEET]} count={capacity} frustumCulled={false} />
+    <instancedMesh ref={wheels} args={[parts.wheel, rubber, MAX_FLEET * WHEELS.length]} count={capacity * WHEELS.length} castShadow frustumCulled={false} />
+    <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} visible={false} renderOrder={2}><ringGeometry args={[7.4, 8.1, 64]} /><meshBasicMaterial color="#ffc85a" transparent opacity={0.95} depthWrite={false} toneMapped={false} /></mesh>
+    <mesh ref={hoverRing} rotation={[-Math.PI / 2, 0, 0]} visible={false} renderOrder={2}><ringGeometry args={[7.4, 7.8, 64]} /><meshBasicMaterial color="#fff1cf" transparent opacity={0.55} depthWrite={false} toneMapped={false} /></mesh>
   </group>;
 });
 
-function Beam({ a, b, thickness, color }: { a: [number, number, number]; b: [number, number, number]; thickness: number; color: string }) {
-  const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b);
-  const direction = end.clone().sub(start);
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
-  return <mesh position={start.add(end).multiplyScalar(.5)} quaternion={q} castShadow><boxGeometry args={[thickness, direction.length(), thickness]} /><meshStandardMaterial color={color} roughness={.65} metalness={.15} /></mesh>;
+export const excavatorX = (roadLength: number) => -routeDimensions(roadLength).a - 13;
+
+/** Tracked hydraulic excavator whose swing cycle follows the generated payload of the truck being loaded. */
+function buildExcavator() {
+  const base = new PartBuilder()
+    .box([1.05, 1.15, 6.6], [-2.0, 0.6, 0], IRON).box([1.05, 1.15, 6.6], [2.0, 0.6, 0], IRON)
+    .box([3.2, 0.7, 3.2], [0, 1.05, 0], STEEL)
+    .cylinder(1.1, 1.1, 0.5, 18, [0, 1.55, 0], STEEL);
+  for (let i = 0; i < 15; i++) { base.box([1.12, 0.12, 0.3], [-2.0, 1.2, -3.1 + i * 0.44], '#4a4a44'); base.box([1.12, 0.12, 0.3], [2.0, 1.2, -3.1 + i * 0.44], '#4a4a44'); }
+  for (const z of [-2.7, 2.7]) { base.cylinder(0.55, 0.55, 1.1, 12, [-2.0, 0.6, z], '#55564f', [0, 0, Math.PI / 2]); base.cylinder(0.55, 0.55, 1.1, 12, [2.0, 0.6, z], '#55564f', [0, 0, Math.PI / 2]); }
+  const upper = new PartBuilder()
+    .box([4.4, 1.25, 5.0], [0, 2.4, -0.5], PAINT)
+    .box([4.4, 1.35, 1.25], [0, 2.45, -3.45], '#b9831f')
+    .box([2.4, 1.0, 2.4], [1.0, 3.5, -1.6], PAINT_DARK)
+    .box([0.9, 0.12, 2.2], [1.0, 4.05, -1.6], GREY)
+    .box([1.7, 2.1, 2.0], [-1.25, 4.05, 1.0], PAINT)
+    .box([1.45, 1.35, 0.06], [-1.25, 4.35, 2.02], GLASS)
+    .box([0.06, 1.35, 1.7], [-2.11, 4.35, 1.0], GLASS)
+    .box([1.85, 0.12, 2.15], [-1.25, 5.15, 1.0], PAINT_DARK)
+    .cylinder(0.12, 0.12, 1.4, 6, [1.6, 4.3, -2.4], '#4d4e4a')
+    .box([1.2, 1.1, 1.4], [0.55, 3.0, 1.55], PAINT_DARK)
+    .build();
+  const boom = new PartBuilder()
+    .beam([0, 0, 0], [0, 4.6, 4.0], [0.95, 1.15], PAINT)
+    .beam([0, 4.6, 4.0], [0, 4.1, 7.6], [0.85, 1.0], PAINT)
+    .beam([0.62, -0.6, 0.4], [0.62, 3.3, 3.4], [0.26, 0.26], '#c8ccc6')
+    .beam([-0.62, -0.6, 0.4], [-0.62, 3.3, 3.4], [0.26, 0.26], '#c8ccc6')
+    .beam([0, 5.15, 4.3], [0, 4.7, 7.9], [0.22, 0.22], '#c8ccc6')
+    .build();
+  const stick = new PartBuilder().beam([0, 0, 0], [0, -4.4, 1.1], [0.62, 0.75], PAINT_DARK).build();
+  const bucket = new PartBuilder()
+    .taper([1.9, 1.2, 1.6], [0, -0.55, 0.55], STEEL, [1, 1.35])
+    .box([1.95, 0.12, 0.5], [0, -1.18, 1.1], '#5c5c55')
+    .box([0.18, 0.16, 0.45], [-0.7, -1.2, 1.45], '#77776c').box([0.18, 0.16, 0.45], [-0.23, -1.2, 1.45], '#77776c')
+    .box([0.18, 0.16, 0.45], [0.23, -1.2, 1.45], '#77776c').box([0.18, 0.16, 0.45], [0.7, -1.2, 1.45], '#77776c')
+    .build();
+  const scoop = new PartBuilder().taper([1.6, 0.8, 1.3], [0, -0.35, 0.6], '#8e7553', [0.6, 0.7]).build();
+  return { base: base.build(), upper, boom, stick, bucket, scoop };
 }
 
-export const Excavator = memo(function Excavator({ frameRef, labels }: { frameRef: RefObject<SimState>; labels: boolean }) {
+export const Excavator = memo(function Excavator({ motionRef, roadLength, anchors }: { motionRef: RefObject<Motion>; roadLength: number; anchors: Anchors }) {
+  const parts = useMemo(buildExcavator, []);
+  const material = useMemo(() => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.12 }), []);
+  const soil = useMemo(() => new THREE.MeshStandardMaterial({ color: '#9a7f5a', roughness: 1, flatShading: true }), []);
+  useEffect(() => () => { Object.values(parts).forEach((g) => g.dispose()); material.dispose(); soil.dispose(); }, [parts, material, soil]);
   const upper = useRef<THREE.Group>(null);
-  const arm = useRef<THREE.Group>(null);
-  const { a } = routeDimensions(frameRef.current.config.roadLength);
-  useFrame(() => {
-    const frame = frameRef.current;
-    const loading = frame.trucks.some((t) => t.phase === 'loading');
-    if (upper.current) upper.current.rotation.y = -Math.PI / 2 + (loading ? Math.sin(frame.time * .14) * .4 : .2);
-    if (arm.current) arm.current.rotation.x = loading ? Math.sin(frame.time * .23) * .1 : -.12;
+  const boom = useRef<THREE.Group>(null);
+  const stick = useRef<THREE.Group>(null);
+  const bucket = useRef<THREE.Group>(null);
+  const scoop = useRef<THREE.Mesh>(null);
+  const pose = useRef({ yaw: Math.PI / 2, boom: -0.15, stick: 0.2, bucket: 0.2 });
+  const x = excavatorX(roadLength);
+
+  useEffect(() => { anchors.set('E-01', new THREE.Vector3(x, 12, 0)); return () => { anchors.delete('E-01'); }; }, [anchors, x]);
+
+  useFrame((_, delta) => {
+    const motion = motionRef.current;
+    if (!motion || !upper.current || !boom.current || !stick.current || !bucket.current) return;
+    const { from, to, alpha } = motion;
+    const index = to.trucks.findIndex((t) => t.phase === 'loading');
+    let target = { yaw: Math.PI / 2 - 0.12, boom: -0.32, stick: 0.35, bucket: 0.35 }, carrying = false;
+    if (index >= 0) {
+      const b = to.trucks[index];
+      const truck = from.trucks[index]?.id === b.id ? blendTruck(from.trucks[index], b, alpha, to.config.roadLength) : b;
+      const passes = Math.max(2, Math.round(to.config.truckCapacity / 7));
+      const cycle = (truck.payload / to.config.truckCapacity * passes) % 1;
+      const toward = (x: number, y: number, t: number) => x + (y - x) * (t * t * (3 - 2 * t));
+      const face = -Math.PI / 2, load = Math.PI / 2;
+      if (cycle < 0.3) { const t = cycle / 0.3; target = { yaw: face, boom: toward(-0.05, -0.42, t), stick: toward(-0.25, 0.75, t), bucket: toward(-0.7, 1.1, t) }; carrying = t > 0.6; }
+      else if (cycle < 0.55) { const t = (cycle - 0.3) / 0.25; target = { yaw: toward(face, load, t), boom: toward(-0.42, 0.12, t), stick: toward(0.75, 0.35, t), bucket: 1.1 }; carrying = true; }
+      else if (cycle < 0.72) { const t = (cycle - 0.55) / 0.17; target = { yaw: load, boom: 0.12, stick: toward(0.35, 0.05, t), bucket: toward(1.1, -0.9, t) }; carrying = t < 0.45; }
+      else { const t = (cycle - 0.72) / 0.28; target = { yaw: toward(load, face, t), boom: toward(0.12, -0.05, t), stick: toward(0.05, -0.25, t), bucket: toward(-0.9, -0.7, t) }; }
+    }
+    const k = 1 - Math.exp(-delta * 9);
+    const p = pose.current;
+    const dyaw = ((target.yaw - p.yaw) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+    p.yaw += dyaw * k;
+    p.boom += (target.boom - p.boom) * k;
+    p.stick += (target.stick - p.stick) * k;
+    p.bucket += (target.bucket - p.bucket) * k;
+    upper.current.rotation.y = p.yaw;
+    boom.current.rotation.x = p.boom;
+    stick.current.rotation.x = p.stick;
+    bucket.current.rotation.x = p.bucket;
+    if (scoop.current) scoop.current.visible = carrying;
   });
-  return <group position={[-a + 14, .15, -4]}>
-    {[-2.65, 2.65].map((x) => <group key={x}>
-      <Box position={[x, 1.05, 0]} size={[1.75, 2.1, 9.5]} color="#33362e" metal={.3} />
-      {Array.from({ length: 13 }, (_, i) => <Box key={i} position={[x, 2.12, i * .7 - 4.2]} size={[1.84, .18, .46]} color="#5a5b48" />)}
-      {[-3.4, -1.7, 0, 1.7, 3.4].map((z) => <mesh key={z} position={[x, 1.1, z]} rotation={[0, 0, Math.PI / 2]} castShadow><cylinderGeometry args={[.8, .8, 1.85, 12]} /><meshStandardMaterial color="#817954" metalness={.3} /></mesh>)}
-    </group>)}
-    <Box position={[0, 2.15, 0]} size={[5.8, .8, 5]} color="#4b5041" />
-    <group ref={upper}>
-      <Box position={[0, 3.5, -.9]} size={[6, 1.8, 6]} color="#d09431" />
-      <Box position={[-1.8, 5, .8]} size={[2.7, 3.2, 3.5]} color="#db9d3e" />
-      <Box position={[-1.8, 5.4, 2.58]} size={[2.3, 2.1, .1]} color="#2b4348" metal={.25} />
-      <Box position={[-3.18, 5.4, .8]} size={[.08, 2.1, 2.9]} color="#334a4e" metal={.25} />
-      <Box position={[1.4, 4, -2]} size={[2.6, 2.1, 3.5]} color="#bb8225" />
-      <group ref={arm} position={[1.1, 4.1, 1.5]}>
-        <Beam a={[0, 0, 0]} b={[0, 5.6, 5.5]} thickness={1.2} color="#dfa239" />
-        <Beam a={[0, 5.6, 5.5]} b={[0, .2, 11.4]} thickness={.85} color="#d3952d" />
-        <Beam a={[.72, .6, 1.2]} b={[.72, 4.5, 5]} thickness={.25} color="#bcc3bf" />
-        <Beam a={[.6, 5, 5.8]} b={[.6, 1.8, 9.8]} thickness={.23} color="#bcc3bf" />
-        <Box position={[0, -.3, 11.4]} size={[2.8, 1.2, 2.8]} color="#766d49" metal={.45} />
-        {[-1, -.5, 0, .5, 1].map((x) => <Box key={x} position={[x, -.85, 12.6]} size={[.25, .3, 1]} color="#8c825e" metal={.45} />)}
+
+  return <group position={[x, 0.05, 0]}>
+    <mesh geometry={parts.base} material={material} castShadow receiveShadow />
+    <group ref={upper} position={[0, 0, 0]}>
+      <mesh geometry={parts.upper} material={material} castShadow receiveShadow />
+      <group ref={boom} position={[0.55, 3.05, 2.1]}>
+        <mesh geometry={parts.boom} material={material} castShadow />
+        <group ref={stick} position={[0, 4.1, 7.6]}>
+          <mesh geometry={parts.stick} material={material} castShadow />
+          <group ref={bucket} position={[0, -4.4, 1.1]}>
+            <mesh geometry={parts.bucket} material={material} castShadow />
+            <mesh ref={scoop} geometry={parts.scoop} material={soil} visible={false} />
+          </group>
+        </group>
       </group>
     </group>
-    {labels && <Html position={[0, 10, 0]} center zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}><span className="sim-machine-label loader">E-17 / LOADER</span></Html>}
   </group>;
+});
+
+const DUST_MAX = 420;
+export interface DustEmitter { emit: (x: number, y: number, z: number, size: number, opacity: number) => void }
+
+/** Pooled soft particles for haul-road dust and tipping plumes. One draw call. */
+export const Dust = memo(function Dust({ emitter }: { emitter: RefObject<DustEmitter | null> }) {
+  const { gl, camera } = useThree();
+  const state = useMemo(() => ({
+    position: new Float32Array(DUST_MAX * 3), velocity: new Float32Array(DUST_MAX * 3),
+    size: new Float32Array(DUST_MAX), alpha: new Float32Array(DUST_MAX), age: new Float32Array(DUST_MAX).fill(99), life: new Float32Array(DUST_MAX).fill(1),
+    base: new Float32Array(DUST_MAX), peak: new Float32Array(DUST_MAX), next: 0,
+  }), []);
+  const geometry = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(state.position, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aSize', new THREE.BufferAttribute(state.size, 1).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aAlpha', new THREE.BufferAttribute(state.alpha, 1).setUsage(THREE.DynamicDrawUsage));
+    return g;
+  }, [state]);
+  const material = useMemo(() => new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { map: { value: softSprite() }, color: { value: new THREE.Color('#d8c3a0') }, scale: { value: 600 } },
+    vertexShader: 'attribute float aSize; attribute float aAlpha; uniform float scale; varying float vAlpha; void main(){ vAlpha = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aSize * scale / max(1.0, -mv.z); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform sampler2D map; uniform vec3 color; varying float vAlpha; void main(){ float a = texture2D(map, gl_PointCoord).a * vAlpha; if (a < 0.01) discard; gl_FragColor = vec4(color, a); }',
+  }), []);
+  useEffect(() => () => { geometry.dispose(); (material.uniforms.map.value as THREE.Texture).dispose(); material.dispose(); }, [geometry, material]);
+
+  useEffect(() => {
+    emitter.current = {
+      emit(x, y, z, size, opacity) {
+        const i = state.next; state.next = (state.next + 1) % DUST_MAX;
+        state.position.set([x, y, z], i * 3);
+        state.velocity.set([(Math.random() - 0.5) * 1.6, 0.9 + Math.random() * 1.1, (Math.random() - 0.5) * 1.6], i * 3);
+        state.age[i] = 0; state.life[i] = 2.2 + Math.random() * 1.6; state.base[i] = size; state.peak[i] = opacity;
+      },
+    };
+    return () => { emitter.current = null; };
+  }, [emitter, state]);
+
+  useFrame((_, delta) => {
+    const perspective = camera as THREE.PerspectiveCamera;
+    material.uniforms.scale.value = gl.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov) / 2));
+    for (let i = 0; i < DUST_MAX; i++) {
+      if (state.age[i] >= state.life[i]) { state.alpha[i] = 0; continue; }
+      state.age[i] += delta;
+      const t = state.age[i] / state.life[i];
+      state.position[i * 3] += state.velocity[i * 3] * delta;
+      state.position[i * 3 + 1] += state.velocity[i * 3 + 1] * delta;
+      state.position[i * 3 + 2] += state.velocity[i * 3 + 2] * delta;
+      state.size[i] = state.base[i] * (1 + t * 2.4);
+      state.alpha[i] = state.peak[i] * Math.min(1, t * 6) * (1 - t) * (1 - t);
+    }
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.aSize.needsUpdate = true;
+    geometry.attributes.aAlpha.needsUpdate = true;
+  });
+  return <points geometry={geometry} material={material} frustumCulled={false} renderOrder={3} />;
 });

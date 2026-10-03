@@ -19,6 +19,7 @@ export interface SimConfig {
 }
 
 export type TruckPhase = 'waiting' | 'loading' | 'hauling' | 'road-queue' | 'dumping' | 'returning';
+export const truckPhases: readonly TruckPhase[] = ['waiting', 'loading', 'hauling', 'road-queue', 'dumping', 'returning'];
 export interface SimTruck {
   id: string;
   phase: TruckPhase;
@@ -31,10 +32,11 @@ export interface SimTruck {
   cycles: number;
   arrivedAt: number;
 }
+export type EventKind = 'environment' | 'operation' | 'intervention' | 'note';
 export interface SimEvent {
   id: string;
   time: number;
-  kind: 'environment' | 'operation' | 'intervention' | 'note';
+  kind: EventKind;
   title: string;
   detail: string;
 }
@@ -49,13 +51,6 @@ export interface SimState {
   gateAvailableAt: number;
   events: SimEvent[];
 }
-export interface RunRecord {
-  version: 1;
-  id: string;
-  name: string;
-  savedAt: string;
-  frames: SimState[];
-}
 
 export const MAX_SECONDS = 3600;
 export const defaultConfig: SimConfig = {
@@ -66,19 +61,54 @@ export const defaultConfig: SimConfig = {
   startHour: 13, bottleneck: false,
 };
 
-export const limits: Record<Exclude<keyof SimConfig, 'name' | 'surface' | 'bottleneck'>, [number, number, number]> = {
+export type NumericKey = Exclude<keyof SimConfig, 'name' | 'surface' | 'bottleneck'>;
+/** [min, max, step]. Every default and preset value sits on its field's step grid. */
+export const limits: Record<NumericKey, [number, number, number]> = {
   fleetSize: [1, 10, 1], truckCapacity: [10, 45, 1], maxSpeed: [10, 45, 1],
   roadLength: [400, 1600, 50], roadWidth: [8, 18, 1], grade: [0, 12, 1],
   roughness: [0, 100, 1], rainfall: [0, 40, 1], drainage: [5, 95, 5],
-  loaderRate: [150, 900, 25], health: [40, 100, 1], dumpTime: [20, 120, 5],
+  loaderRate: [150, 900, 10], health: [40, 100, 1], dumpTime: [20, 120, 5],
   seed: [1, 99999, 1], startHour: [6, 18, 1],
 };
 
-export const presets: { id: string; name: string; description: string; config: SimConfig }[] = [
-  { id: 'balanced', name: 'Balanced operation', description: 'Four trucks, dry gravel, healthy equipment.', config: { ...defaultConfig } },
-  { id: 'rain', name: 'Wet haul road', description: 'Heavy rain, clay surface, limited drainage.', config: { ...defaultConfig, name: 'Rainfall stress test', rainfall: 30, drainage: 15, surface: 'clay', roughness: 40 } },
-  { id: 'bottleneck', name: 'Road restriction', description: 'Six trucks approach a constrained road section.', config: { ...defaultConfig, name: 'East road restriction', fleetSize: 6, bottleneck: true, rainfall: 12, loaderRate: 800, truckCapacity: 16 } },
-  { id: 'underfleet', name: 'Under-trucked site', description: 'A fast loader waits on a small fleet and a long route.', config: { ...defaultConfig, name: 'Fleet balance experiment', fleetSize: 2, roadLength: 1400, loaderRate: 850, maxSpeed: 22 } },
+/** Settings that change the fleet or route geometry and therefore begin a new run. */
+export const structuralKeys = ['fleetSize', 'truckCapacity', 'roadLength', 'roadWidth', 'seed', 'startHour'] as const;
+
+export const fieldMeta: Record<keyof SimConfig, { label: string; unit: string; hint?: string }> = {
+  name: { label: 'Scenario name', unit: '' },
+  rainfall: { label: 'Rainfall', unit: 'mm/hr', hint: 'Water added to the haul road surface.' },
+  roughness: { label: 'Road roughness', unit: '%', hint: 'Ruts and potholes that slow every truck.' },
+  drainage: { label: 'Drainage', unit: '%', hint: 'How quickly standing water leaves the road.' },
+  grade: { label: 'Grade resistance', unit: '%', hint: 'Effort lost to slope; applied as resistance.' },
+  surface: { label: 'Road surface', unit: '', hint: 'Clay loses more traction than gravel when wet.' },
+  bottleneck: { label: 'Road restriction', unit: '', hint: 'One loaded truck at a time through the east section.' },
+  maxSpeed: { label: 'Speed limit', unit: 'km/h', hint: 'Top haul speed before conditions are applied.' },
+  loaderRate: { label: 'Loader capacity', unit: 't/hr', hint: 'Excavator loading rate at full condition.' },
+  health: { label: 'Equipment condition', unit: '%', hint: 'Shared condition of trucks and loader.' },
+  dumpTime: { label: 'Unload time', unit: 's', hint: 'Seconds a truck spends tipping at the dump.' },
+  fleetSize: { label: 'Haul trucks', unit: 'trucks' },
+  truckCapacity: { label: 'Payload per truck', unit: 't' },
+  roadLength: { label: 'Haul loop length', unit: 'm' },
+  roadWidth: { label: 'Road width', unit: 'm' },
+  startHour: { label: 'Shift start', unit: 'h' },
+  seed: { label: 'Site seed', unit: '', hint: 'Varies terrain details and driver pace.' },
+};
+
+export function formatSetting(key: keyof SimConfig, value: SimConfig[keyof SimConfig]) {
+  if (key === 'bottleneck') return value ? 'restricted' : 'open';
+  if (key === 'surface') return value === 'clay' ? 'clay' : 'gravel';
+  if (key === 'name') return `“${value}”`;
+  if (key === 'startHour') return `${value}:00`;
+  const unit = fieldMeta[key].unit;
+  return unit ? `${value} ${unit}` : String(value);
+}
+
+export interface Preset { id: string; name: string; description: string; watch: string; config: SimConfig }
+export const presets: Preset[] = [
+  { id: 'balanced', name: 'Dry baseline', description: 'Four trucks on dry, compacted gravel with healthy equipment.', watch: 'A steady rhythm. Save it as your reference run.', config: { ...defaultConfig } },
+  { id: 'rain', name: 'Wet haul road', description: 'Heavy rain on a clay road with poor drainage.', watch: 'Surface wetness climbs and haul speed falls.', config: { ...defaultConfig, name: 'Rainfall stress test', rainfall: 30, drainage: 15, surface: 'clay', roughness: 40 } },
+  { id: 'bottleneck', name: 'Road restriction', description: 'Six trucks share a one-at-a-time section of the east haul road.', watch: 'Loaded trucks stack up at the restriction.', config: { ...defaultConfig, name: 'East road restriction', fleetSize: 6, bottleneck: true, rainfall: 12, loaderRate: 800, truckCapacity: 16 } },
+  { id: 'underfleet', name: 'Under-trucked site', description: 'A fast loader, a long haul, and only two trucks.', watch: 'The loader sits idle waiting for trucks.', config: { ...defaultConfig, name: 'Fleet balance experiment', fleetSize: 2, roadLength: 1400, loaderRate: 850, maxSpeed: 22 } },
 ];
 
 export function validateConfig(value: unknown): SimConfig {
@@ -89,8 +119,9 @@ export function validateConfig(value: unknown): SimConfig {
   result.name = raw.name.trim();
   for (const [key, [min, max]] of Object.entries(limits)) {
     const number = raw[key];
-    if (typeof number !== 'number' || !Number.isFinite(number) || number < min || number > max) throw new Error(`${key} must be between ${min} and ${max}.`);
-    if (['fleetSize', 'seed'].includes(key) && !Number.isInteger(number)) throw new Error(`${key} must be a whole number.`);
+    const label = fieldMeta[key as NumericKey].label;
+    if (typeof number !== 'number' || !Number.isFinite(number) || number < min || number > max) throw new Error(`${label} must be between ${min} and ${max}.`);
+    if (['fleetSize', 'seed'].includes(key) && !Number.isInteger(number)) throw new Error(`${label} must be a whole number.`);
     (result as unknown as Record<string, unknown>)[key] = number;
   }
   if (raw.surface !== 'gravel' && raw.surface !== 'clay') throw new Error('Surface must be gravel or clay.');
@@ -100,8 +131,20 @@ export function validateConfig(value: unknown): SimConfig {
   return result;
 }
 
+/** Clamp a typed value into range and onto the field's step grid. */
+export function normalizeField(key: NumericKey, value: number) {
+  const [min, max, step] = limits[key];
+  if (!Number.isFinite(value)) return min;
+  const snapped = min + Math.round((value - min) / step) * step;
+  return Math.max(min, Math.min(max, Number(snapped.toFixed(4))));
+}
+
 export function requiresRestart(a: SimConfig, b: SimConfig) {
-  return (['fleetSize', 'truckCapacity', 'roadLength', 'roadWidth', 'seed', 'startHour'] as const).some((key) => a[key] !== b[key]);
+  return structuralKeys.some((key) => a[key] !== b[key]);
+}
+
+export function changedKeys(a: SimConfig, b: SimConfig) {
+  return (Object.keys(b) as (keyof SimConfig)[]).filter((key) => a[key] !== b[key]);
 }
 
 export function simClock(time: number, config: SimConfig, seconds = false) {

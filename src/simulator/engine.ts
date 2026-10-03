@@ -1,8 +1,9 @@
-import { MAX_SECONDS, requiresRestart, validateConfig } from './model.ts';
-import type { SimConfig, SimEvent, SimState } from './model.ts';
+import { changedKeys, fieldMeta, formatSetting, MAX_SECONDS, requiresRestart, simClock, validateConfig, duration } from './model.ts';
+import type { SimConfig, SimEvent, SimState, SimTruck } from './model.ts';
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const GAP = 14;
+const MAX_EVENTS = 160;
 
 /** Simplified, illustrative operational model. No Caterpillar calibration or safety predictions. */
 export function createRun(input: SimConfig): SimState {
@@ -19,30 +20,44 @@ export function createRun(input: SimConfig): SimState {
   };
 }
 
-function append(state: SimState, event: Omit<SimEvent, 'id' | 'time'>): SimState {
-  const sequence = Number(state.events.at(-1)?.id.split(':').at(-1)) || 0;
-  return { ...state, events: [...state.events, { ...event, id: `event:${sequence + 1}`, time: state.time }].slice(-160) };
+/** Insert an event in chronological order. Notes may be attached to an earlier, recorded moment. */
+function append(state: SimState, event: Omit<SimEvent, 'id' | 'time'>, at = state.time): SimState {
+  const sequence = state.events.reduce((max, e) => Math.max(max, Number(e.id.split(':').at(-1)) || 0), 0);
+  const entry: SimEvent = { ...event, id: `event:${sequence + 1}`, time: clamp(Math.floor(at), 0, state.time) };
+  const events = [...state.events];
+  let index = events.length;
+  while (index > 0 && events[index - 1].time > entry.time) index -= 1;
+  events.splice(index, 0, entry);
+  return { ...state, events: events.slice(-MAX_EVENTS) };
 }
 
-export function addNote(state: SimState, note: string): SimState {
+export function addNote(state: SimState, note: string, at = state.time): SimState {
   const clean = note.trim().slice(0, 400);
-  return clean ? append(state, { kind: 'note', title: 'Superintendent note', detail: clean }) : state;
+  return clean ? append(state, { kind: 'note', title: 'Superintendent note', detail: clean }, at) : state;
 }
 
 export function applyConfig(state: SimState, input: SimConfig): SimState {
   const config = validateConfig(input);
   if (requiresRestart(state.config, config)) throw new Error('Fleet and route geometry changes require a new run.');
-  const changed = (Object.keys(config) as (keyof SimConfig)[]).filter((key) => state.config[key] !== config[key]);
+  const changed = changedKeys(state.config, config);
   if (!changed.length) return state;
   return append({ ...state, config }, {
-    kind: 'intervention', title: 'Operating settings changed',
-    detail: changed.map((key) => `${key}: ${state.config[key]} → ${config[key]}`).join(' · '),
+    kind: 'intervention', title: changed.length === 1 && changed[0] === 'name' ? 'Scenario renamed' : 'Operating conditions changed',
+    detail: changed.map((key) => `${fieldMeta[key].label}: ${formatSetting(key, state.config[key])} → ${formatSetting(key, config[key])}`).join(' · '),
   });
 }
 
 export function gradeRoad(state: SimState): SimState {
   return append({ ...state, wetness: Math.max(0, state.wetness - 0.25), config: { ...state.config, roughness: Math.max(0, state.config.roughness - 30) } }, {
-    kind: 'intervention', title: 'Road treatment applied', detail: 'Simulation intervention: roughness reduced by up to 30 points; surface wetness reduced by up to 25 points. This is a model assumption, not a real-world treatment guarantee.',
+    kind: 'intervention', title: 'Road treatment applied', detail: 'Modeled grading and drainage: roughness reduced by up to 30 points and surface wetness by up to 25 points. A model assumption, not a real-world treatment guarantee.',
+  });
+}
+
+/** Record that live simulation resumed from an earlier recorded second, replacing later history. */
+export function markBranch(state: SimState, discardedSeconds: number): SimState {
+  return append(state, {
+    kind: 'operation', title: 'Branched from recorded history',
+    detail: `Simulation resumed from ${simClock(state.time, state.config, true)}. ${duration(discardedSeconds)} of later history was replaced by a new simulated path.`,
   });
 }
 
@@ -55,16 +70,20 @@ export function effectiveSpeed(state: SimState) {
 
 export function metrics(state: SimState) {
   const windowSeconds = Math.min(600, state.time);
-  const recentTonnes = state.deliveries.filter((d) => d.time > state.time - 600).reduce((sum, d) => sum + d.tonnes, 0);
+  let recentTonnes = 0;
+  for (const d of state.deliveries) if (d.time > state.time - 600 && d.time <= state.time) recentTonnes += d.tonnes;
+  let speed = 0, roadQueue = 0, loadingQueue = 0, fuelUsed = 0, totalCycles = 0, loadedTonnes = 0;
+  for (const t of state.trucks) {
+    speed += t.speed; fuelUsed += t.fuelUsed; totalCycles += t.cycles; loadedTonnes += t.payload;
+    if (t.phase === 'road-queue') roadQueue += 1;
+    if (t.phase === 'waiting') loadingQueue += 1;
+  }
   return {
     production: windowSeconds ? recentTonnes * 3600 / windowSeconds : 0,
-    averageSpeed: state.trucks.reduce((sum, t) => sum + t.speed, 0) / state.trucks.length,
-    roadQueue: state.trucks.filter((t) => t.phase === 'road-queue').length,
-    loadingQueue: state.trucks.filter((t) => t.phase === 'waiting').length,
+    averageSpeed: speed / state.trucks.length,
+    roadQueue, loadingQueue,
     utilization: state.time ? state.loaderBusySeconds / state.time * 100 : 0,
-    fuelUsed: state.trucks.reduce((sum, t) => sum + t.fuelUsed, 0),
-    totalCycles: state.trucks.reduce((sum, t) => sum + t.cycles, 0),
-    loadedTonnes: state.trucks.reduce((sum, t) => sum + t.payload, 0),
+    fuelUsed, totalCycles, loadedTonnes,
   };
 }
 
@@ -136,17 +155,22 @@ export function step(input: SimState): SimState {
   }
 
   for (const truck of state.trucks) {
-    const working = ['hauling', 'returning', 'loading'].includes(truck.phase);
+    const working = truck.phase === 'hauling' || truck.phase === 'returning' || truck.phase === 'loading';
     const burn = working ? 18 + truck.payload / c.truckCapacity * 13 + c.grade * 0.4 : 5;
     truck.fuelUsed += burn / 3600;
     const targetTemperature = working ? 82 + c.grade * 0.6 + (100 - c.health) * 0.1 : 73;
     truck.temperature += (targetTemperature - truck.temperature) * 0.007;
   }
   state.delivered += justDelivered;
-  if (input.wetness < 0.5 && wetness >= 0.5) state = append(state, { kind: 'environment', title: 'Wet surface threshold reached', detail: `Modeled wetness passed 50%; configured rainfall is ${c.rainfall} mm/hr. The traction model now limits haul speed to ${speed.toFixed(1)} km/h.` });
+  if (input.wetness < 0.5 && wetness >= 0.5) state = append(state, { kind: 'environment', title: 'Wet surface threshold reached', detail: `Modeled wetness passed 50% with ${c.rainfall} mm/hr of rain. The traction model now limits haul speed to ${speed.toFixed(1)} km/h.` });
+  if (input.wetness >= 0.5 && wetness < 0.5) state = append(state, { kind: 'environment', title: 'Haul road drying', detail: `Modeled wetness fell below 50%. Haul speed is recovering toward ${speed.toFixed(1)} km/h.` });
   const q = metrics(state).roadQueue;
-  if (q >= 3 && metrics(input).roadQueue < 3) state = append(state, { kind: 'operation', title: 'Road queue building', detail: `${q} trucks are stopped along the haul route. Inspect the road restriction, surface condition, and dump service time.` });
-  if (justDelivered > 0 && (input.delivered === 0 || Math.floor(state.delivered / 100) > Math.floor(input.delivered / 100))) state = append(state, { kind: 'operation', title: input.delivered === 0 ? 'First load delivered' : 'Production milestone', detail: `${state.delivered.toFixed(0)} tonnes delivered. Throughput is calculated from completed unloads, not a scripted production value.` });
+  const previousQueue = metrics(input).roadQueue;
+  // Queues pulse every cycle behind a restriction; record a building queue at most once per ten simulated minutes.
+  let lastQueueEvent = -Infinity;
+  for (let i = state.events.length - 1; i >= 0; i--) if (state.events[i].title === 'Road queue building') { lastQueueEvent = state.events[i].time; break; }
+  if (q >= 3 && previousQueue < 3 && time - lastQueueEvent >= 600) state = append(state, { kind: 'operation', title: 'Road queue building', detail: `${q} trucks are stopped along the haul route. Inspect the road restriction, surface condition, and unload time.` });
+  if (justDelivered > 0 && (input.delivered === 0 || Math.floor(state.delivered / 100) > Math.floor(input.delivered / 100))) state = append(state, { kind: 'operation', title: input.delivered === 0 ? 'First load delivered' : 'Production milestone', detail: input.delivered === 0 ? `${state.delivered.toFixed(0)} tonnes tipped. Production is calculated from completed unloads like this one, never scripted.` : `${state.delivered.toFixed(0)} tonnes delivered since the run started.` });
   return state;
 }
 
@@ -163,4 +187,47 @@ export function sampleFrame(frames: readonly SimState[], time: number) {
   let lo = 0, hi = frames.length - 1;
   while (lo < hi) { const middle = Math.ceil((lo + hi) / 2); if (frames[middle].time <= target) lo = middle; else hi = middle - 1; }
   return frames[lo];
+}
+
+/** Index of the last frame at or before `time`. */
+export function frameIndex(frames: readonly SimState[], time: number) {
+  let lo = 0, hi = frames.length - 1;
+  while (lo < hi) { const middle = Math.ceil((lo + hi) / 2); if (frames[middle].time <= time) lo = middle; else hi = middle - 1; }
+  return lo;
+}
+
+/** Forward-only position blend along the closed haul loop; crossing the loader seam wraps rather than reversing. */
+export function wrapLerp(a: number, b: number, t: number, length: number) {
+  let delta = b - a;
+  if (delta < -length / 2) delta += length;
+  else if (delta > length / 2) delta -= length;
+  const value = a + delta * t;
+  return ((value % length) + length) % length;
+}
+
+export function blendTruck(a: SimTruck, b: SimTruck, t: number, length: number): SimTruck {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const lerp = (x: number, y: number) => x + (y - x) * t;
+  const base = t < 0.5 ? a : b;
+  return {
+    ...base,
+    distance: wrapLerp(a.distance, b.distance, t, length),
+    payload: lerp(a.payload, b.payload),
+    speed: lerp(a.speed, b.speed),
+    phaseSeconds: a.phase === b.phase ? lerp(a.phaseSeconds, b.phaseSeconds) : base.phaseSeconds,
+    fuelUsed: lerp(a.fuelUsed, b.fuelUsed),
+    temperature: lerp(a.temperature, b.temperature),
+  };
+}
+
+/**
+ * Display state between two recorded samples. Machine motion is interpolated;
+ * counters, phases, and events stay with the earlier recorded sample.
+ */
+export function interpolateFrame(a: SimState, b: SimState, time: number): SimState {
+  if (b.time <= a.time || time <= a.time) return a;
+  if (time >= b.time) return b;
+  const t = (time - a.time) / (b.time - a.time);
+  return { ...a, time: Math.floor(time), trucks: a.trucks.map((truck, i) => b.trucks[i] && b.trucks[i].id === truck.id ? blendTruck(truck, b.trucks[i], t, a.config.roadLength) : truck) };
 }

@@ -1,66 +1,276 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, CloudRain, Focus, History, Layers, Pause, Play, Radio, Rewind, RotateCcw, Save, SlidersHorizontal, Truck, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Activity, AlertTriangle, CircleHelp, GitBranch, History, PanelRightOpen, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { World } from '../scene/World';
-import type { SceneStats } from '../scene/World';
-import { metrics } from './engine';
-import { duration, MAX_SECONDS, simClock } from './model';
-import { Controls } from './Controls';
-import { Memories, phaseLabels, Telemetry } from './Telemetry';
+import type { SceneStats, ViewName } from '../scene/World';
+import { duration, requiresRestart, simClock } from './model';
+import type { SimConfig } from './model';
+import type { StoredRun } from './storage';
 import { useSimulator } from './useSimulator';
+import { ConditionsPanel } from './ui/ConditionsPanel';
+import { MachinesPanel } from './ui/MachinesPanel';
+import { MemoryPanel } from './ui/MemoryPanel';
+import { Guide, guideSteps, Welcome } from './ui/Onboarding';
+import { Dialog, Toasts, useToasts } from './ui/primitives';
+import type { DialogAction } from './ui/primitives';
+import { Kpis, StageHud } from './ui/Stage';
+import { Timeline } from './ui/Timeline';
 import './simulation.css';
 
+type Tab = 'conditions' | 'machines' | 'memory';
+interface Prefs { labels: boolean; economy: boolean; welcomed: boolean; guide: boolean; hint: boolean }
+const PREFS_KEY = 'cat-track:prefs:v1';
+const defaultPrefs: Prefs = { labels: true, economy: false, welcomed: false, guide: true, hint: true };
+
+function loadPrefs(): Prefs {
+  try { return { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') }; } catch { return defaultPrefs; }
+}
+
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(() => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const query = matchMedia('(prefers-reduced-motion: reduce)');
+    const change = () => setReduced(query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  return reduced;
+}
+
+interface DialogState { title: string; body: ReactNode; actions: DialogAction[]; icon?: ReactNode }
+
 export default function SimulationApp() {
-  const sim = useSimulator();
-  const { frame } = sim;
-  const [tab, setTab] = useState<'controls' | 'telemetry' | 'memory'>('controls');
+  const { toasts, notify, dismiss } = useToasts();
+  const sim = useSimulator(notify);
+  const { frame, live, mode } = sim;
+  const reducedMotion = useReducedMotion();
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const updatePrefs = useCallback((patch: Partial<Prefs>) => setPrefs((old) => {
+    const next = { ...old, ...patch };
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(next)); } catch { /* preferences are a convenience */ }
+    return next;
+  }), []);
+  const [welcome, setWelcome] = useState(() => !loadPrefs().welcomed);
+  const [tab, setTab] = useState<Tab>('conditions');
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [tab]);
+  const [drawer, setDrawer] = useState(false);
+  const [dialog, setDialog] = useState<DialogState | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
-  const [labels, setLabels] = useState(true);
-  const [economy, setEconomy] = useState(false);
-  const [cameraRevision, setCameraRevision] = useState(0);
-  const [stats, setStats] = useState<SceneStats>({ fps: 0, calls: 0, triangles: 0 });
-  const onStats = useCallback((value: SceneStats) => setStats(value), []);
-  const onSelect = useCallback((id: string) => { setSelected(id); setTab('telemetry'); }, []);
-  const totals = useMemo(() => metrics(frame), [frame]);
-  const truck = frame.trucks.find((t) => t.id === selected);
-  const history = sim.savedView?.frames ?? sim.historyRef.current;
-  const endTime = sim.savedView?.frames.at(-1)?.time ?? sim.liveTime;
-  const readonly = sim.replaying || !!sim.savedView;
-  const chart = history.filter((_, i) => i % Math.max(1, Math.floor(history.length / 90)) === 0).slice(-100);
-  const productionSeries = chart.map((sample) => metrics(sample).production);
-  const maxProduction = Math.max(100, ...productionSeries);
-  const path = productionSeries.map((value, index) => `${index === 0 ? 'M' : 'L'}${index / Math.max(1, productionSeries.length - 1) * 240},${45 - value / maxProduction * 40}`).join(' ');
+  const [view, setView] = useState<{ name: ViewName; nonce: number }>({ name: 'overview', nonce: 0 });
+  const [showStats, setShowStats] = useState(false);
+  const [stats, setStats] = useState<SceneStats>({ fps: 0, frameMs: 0, calls: 0, triangles: 0, geometries: 0, textures: 0 });
+  const showStatsRef = useRef(showStats);
+  useEffect(() => { showStatsRef.current = showStats; }, [showStats]);
 
+  // Draft conditions: edits survive live changes to other fields (for example a road treatment).
+  const [draft, setDraftState] = useState<SimConfig>(live.config);
+  const applied = useRef(live.config);
   useEffect(() => {
-    if (selected && !frame.trucks.some((t) => t.id === selected)) { setSelected(null); setFollow(false); }
-  }, [frame.config.fleetSize, selected, frame.trucks]);
+    const previous = applied.current, next = live.config;
+    if (previous === next) return;
+    applied.current = next;
+    setDraftState((d) => {
+      const merged = { ...d } as Record<string, unknown>;
+      for (const key of Object.keys(next) as (keyof SimConfig)[]) if (d[key] === previous[key]) merged[key] = next[key];
+      return merged as unknown as SimConfig;
+    });
+  }, [live.config]);
+  // A brand-new run resets the editor to exactly what that run is using.
+  useEffect(() => { setDraftState(live.config); applied.current = live.config; }, [sim.runKey]);
+  const setDraft = useCallback((update: (old: SimConfig) => SimConfig) => setDraftState(update), []);
 
+  const openTab = useCallback((next: Tab) => { setTab(next); setDrawer(true); }, []);
+  const select = useCallback((id: string | null) => { setSelected(id); if (!id) setFollow(false); }, []);
+  const endFollow = useCallback(() => setFollow(false), []);
+  const requestView = useCallback((name: ViewName) => { setFollow(false); setView((v) => ({ name, nonce: v.nonce + 1 })); }, []);
+  const onStats = useCallback((value: SceneStats) => { if (showStatsRef.current) setStats(value); }, []);
+  const onLowFps = useCallback(() => notify('Rendering is below 40 fps on this device.', 'warning', { label: 'Use performance mode', onSelect: () => updatePrefs({ economy: true }) }), [notify, updatePrefs]);
+  useEffect(() => { if (selected && !frame.trucks.some((t) => t.id === selected)) { setSelected(null); setFollow(false); } }, [frame.trucks, selected]);
+
+  const close = useCallback(() => setDialog(null), []);
+  const startFresh = useCallback((config: SimConfig) => {
+    sim.startNew(config);
+    setSelected(null); setFollow(false);
+    setView((v) => ({ name: 'overview', nonce: v.nonce + 1 }));
+    notify(`New run ready: ${config.name}. Press Play to generate telemetry.`, 'success');
+  }, [sim, notify]);
+
+  const requestNewRun = useCallback((config: SimConfig) => {
+    if (!sim.unsaved) { startFresh(config); return; }
+    setDialog({
+      title: 'Start a new run?',
+      icon: <RotateCcw size={20} />,
+      body: <p>The live run has <strong>+{duration(live.time)}</strong> of history that isn’t in memory yet. Save it first if you want to replay or compare it later.</p>,
+      actions: [
+        { label: 'Save, then start new', tone: 'primary', autoFocus: true, onSelect: () => { sim.save(); startFresh(config); close(); } },
+        { label: 'Discard and start new', tone: 'danger', onSelect: () => { startFresh(config); close(); } },
+        { label: 'Cancel', onSelect: close },
+      ],
+    });
+  }, [sim, live.time, startFresh, close]);
+
+  const handleApply = useCallback((next: SimConfig) => {
+    if (requiresRestart(live.config, next)) requestNewRun(next);
+    else sim.apply(next);
+  }, [live.config, requestNewRun, sim]);
+
+  const requestBranch = useCallback(() => {
+    const later = live.time - frame.time;
+    const at = simClock(frame.time, frame.config, true);
+    setDialog({
+      title: `Branch from ${at}?`,
+      icon: <GitBranch size={20} />,
+      body: <><p>Simulation resumes from this moment on a new path, so you can try a different decision. The <strong>{duration(later)}</strong> recorded after it will be replaced.</p>{sim.unsaved && <p className="dialog-warn"><AlertTriangle size={14} />That later history isn’t saved to memory yet.</p>}</>,
+      actions: sim.unsaved
+        ? [
+          { label: 'Save, then branch', tone: 'primary', autoFocus: true, onSelect: () => { sim.save(); sim.branchHere(); close(); } },
+          { label: 'Branch without saving', tone: 'danger', onSelect: () => { sim.branchHere(); close(); } },
+          { label: 'Cancel', onSelect: close },
+        ]
+        : [{ label: 'Branch from here', tone: 'primary', autoFocus: true, onSelect: () => { sim.branchHere(); close(); } }, { label: 'Cancel', onSelect: close }],
+    });
+  }, [live.time, frame.time, frame.config, sim, close]);
+
+  const requestRemove = useCallback((run: StoredRun) => setDialog({
+    title: `Delete “${run.name}”?`,
+    icon: <Trash2 size={20} />,
+    body: <p>This memory, its replay, and its notes will be removed from this browser. This can’t be undone.</p>,
+    actions: [{ label: 'Delete memory', tone: 'danger', onSelect: () => { sim.removeMemory(run.id); close(); } }, { label: 'Cancel', autoFocus: true, onSelect: close }],
+  }), [sim, close]);
+
+  const reuseConditions = useCallback((config: SimConfig, name: string) => {
+    if (mode !== 'live') sim.returnLive();
+    setDraftState({ ...config, name: `${name.slice(0, 60)} (rerun)` });
+    openTab('conditions');
+    notify(`Loaded the starting conditions from “${name}”. Review them, then apply or start a new run.`, 'info');
+  }, [mode, sim, openTab, notify]);
+
+  const showHelp = useCallback(() => setDialog({
+    title: 'Shortcuts & help',
+    icon: <CircleHelp size={20} />,
+    body: <>
+      <dl className="shortcuts">
+        <div><dt><kbd>Space</kbd></dt><dd>Play or pause</dd></div>
+        <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Step 10 seconds (hold <kbd>Shift</kbd> for 1 minute)</dd></div>
+        <div><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>Jump to the start or the live edge</dd></div>
+        <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Camera views</dd></div>
+        <div><dt><kbd>L</kbd></dt><dd>Toggle labels</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Stop following, deselect, or close</dd></div>
+      </dl>
+      <p className="muted">Drag to orbit, scroll or pinch to zoom, and click a truck to inspect it. Everything you see is generated by an illustrative model.</p>
+    </>,
+    actions: [
+      { label: 'Show welcome', onSelect: () => { setWelcome(true); close(); } },
+      { label: 'Show demo path', onSelect: () => { updatePrefs({ guide: true }); close(); } },
+      { label: 'Done', tone: 'primary', autoFocus: true, onSelect: close },
+    ],
+  }), [close, updatePrefs]);
+
+  const edge = mode === 'memory' && sim.memory ? sim.memory.frames.at(-1)!.time : live.time;
+  const steps = useMemo(() => guideSteps({ live, everPlayed: sim.everPlayed, stored: sim.stored, baselineId: sim.baselineId }), [live, sim.everPlayed, sim.stored, sim.baselineId]);
+
+  const guideAction = useCallback((id: string) => {
+    if (id === 'run') { if (!sim.playing) sim.togglePlay(); return; }
+    if (id === 'save' || id === 'compare') { openTab('memory'); return; }
+    if (id === 'note') { openTab('machines'); setTimeout(() => document.getElementById('observation')?.focus(), 60); return; }
+    openTab('conditions');
+    setTimeout(() => {
+      const target = id === 'treat' ? document.querySelector<HTMLElement>('.treat-card') : document.getElementById('field-rainfall');
+      target?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+      if (target) { target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1400); (target.querySelector('button') ?? target).focus({ preventScroll: true }); }
+    }, 80);
+  }, [sim, openTab, reducedMotion]);
+
+  // Keyboard shortcuts never fire while typing or while a dialog is open.
   useEffect(() => {
-    const handle = (event: KeyboardEvent) => {
+    const onKey = (event: KeyboardEvent) => {
+      if (dialog || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(target.tagName)) return;
-      if (event.code === 'Space') { event.preventDefault(); sim.togglePlay(); }
-      if (event.key === 'ArrowLeft') { event.preventDefault(); sim.seek(Math.max(0, frame.time - 10)); }
-      if (event.key === 'ArrowRight') { event.preventDefault(); sim.seek(Math.min(endTime, frame.time + 10)); }
+      const typing = target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+      if (event.key === 'Escape') { if (follow) setFollow(false); else if (selected) select(null); else if (drawer) setDrawer(false); return; }
+      if (typing && !(target instanceof HTMLInputElement && target.type === 'range')) return;
+      const step = event.shiftKey ? 60 : 10;
+      if (event.code === 'Space' && target.tagName !== 'BUTTON') { event.preventDefault(); sim.togglePlay(); }
+      else if (event.key === 'ArrowLeft' && target.tagName !== 'INPUT') { event.preventDefault(); sim.seek(frame.time - step); }
+      else if (event.key === 'ArrowRight' && target.tagName !== 'INPUT') { event.preventDefault(); sim.seek(Math.min(edge, frame.time + step)); }
+      else if (event.key === 'Home' && target.tagName !== 'INPUT') { event.preventDefault(); sim.seek(0); }
+      else if (event.key === 'End' && target.tagName !== 'INPUT') { event.preventDefault(); sim.seek(edge); }
+      else if (['1', '2', '3', '4'].includes(event.key)) requestView((['overview', 'loading', 'haul', 'dump'] as const)[Number(event.key) - 1]);
+      else if (event.key.toLowerCase() === 'l') updatePrefs({ labels: !prefs.labels });
+      else if (event.key === '?') showHelp();
     };
-    window.addEventListener('keydown', handle); return () => window.removeEventListener('keydown', handle);
-  }, [sim.togglePlay, sim.seek, frame.time, endTime]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dialog, follow, selected, drawer, sim, frame.time, edge, requestView, updatePrefs, prefs.labels, showHelp, select]);
 
-  return <main className="sim-app">
-    <header className="sim-header"><a className="sim-brand" href="/"><span><Rewind size={23} /></span><div><strong>CAT TRACK<span>.</span></strong><small>JOBSITE SIMULATION LAB</small></div></a><span className="sim-header-separator" /><div className="sim-site-name"><span>ACTIVE EXPERIMENT</span><strong>{frame.config.name}</strong></div><div className="sim-header-right"><span className="sim-badge"><i />SIMULATED TELEMETRY</span><a className="sim-prototype-link" href="?view=prototype">Saved prototype ↗</a></div></header>
-    <div className="sim-workspace">
-      <section className="sim-stage" aria-label="3D jobsite simulation">
-        <div className="sim-view-header"><span><Radio size={13} />{sim.savedView ? 'SAVED MEMORY' : sim.replaying ? 'HISTORY REPLAY' : sim.playing ? 'SIMULATION RUNNING' : 'SIMULATION PAUSED'}</span><span>{simClock(frame.time, frame.config, true)} <i>/</i> +{duration(frame.time)}</span></div>
-        <div className="sim-scene"><World key={sim.revision} config={frame.config} frameRef={sim.viewRef} selected={selected} onSelect={onSelect} follow={follow && !!truck} labels={labels} economy={economy} resetCamera={cameraRevision} playing={sim.playing && !readonly} onStats={onStats} /></div>
-        <div className="sim-kpis"><div className="sim-kpi production"><span>PRODUCTION</span><strong data-testid="sim-production">{totals.production.toFixed(0)}<small>t/hr</small></strong><small>{frame.time < 600 ? 'Since run start · warming up' : 'Completed deliveries · last 10 min'}</small></div><div className="sim-kpi"><span>DELIVERED</span><strong>{frame.delivered.toFixed(0)}<small>tonnes</small></strong><small>{totals.totalCycles} unloads completed</small></div><div className="sim-kpi"><span>LOADER BUSY</span><strong>{totals.utilization.toFixed(0)}<small>%</small></strong><small>{totals.loadingQueue} trucks waiting at loader</small></div><div className="sim-kpi"><span>ROAD QUEUE</span><strong>{totals.roadQueue}<small>trucks</small></strong><small>{(frame.wetness * 100).toFixed(0)}% modeled surface wetness</small></div></div>
-        <div className="sim-scene-toolbar"><button title="Reset overview camera" aria-label="Reset overview camera" onClick={() => { setFollow(false); setCameraRevision((n) => n + 1); }}><Focus size={17} /></button><button className={labels ? 'active' : ''} aria-label="Toggle machine labels" aria-pressed={labels} onClick={() => setLabels((value) => !value)}><Layers size={17} /></button><button className={economy ? 'active' : ''} aria-pressed={economy} onClick={() => setEconomy((value) => !value)} title="Economy mode disables shadows and reduces resolution">{economy ? 'ECO' : 'HQ'}</button></div>
-        <div className="sim-weather-badge"><CloudRain size={15} /><strong>{frame.config.rainfall} mm/hr</strong><span>{frame.config.surface} · {frame.config.roadLength} m loop</span></div>
-        {truck && <div className="sim-selected-machine"><div><span><Truck size={16} />{truck.id}</span><button aria-label="Clear selected truck" onClick={() => { setSelected(null); setFollow(false); }}><X size={15} /></button></div><strong>{phaseLabels[truck.phase]}</strong><dl><div><dt>Speed</dt><dd>{truck.speed.toFixed(1)} km/h</dd></div><div><dt>Payload</dt><dd>{truck.payload.toFixed(1)} t</dd></div><div><dt>Engine temp.</dt><dd>{truck.temperature.toFixed(0)} °C</dd></div><div><dt>Fuel used</dt><dd>{truck.fuelUsed.toFixed(1)} L</dd></div></dl><button className="sim-secondary" onClick={() => setFollow((value) => !value)}>{follow ? 'Return to overview' : 'Follow this machine'} <Focus size={13} /></button></div>}
-        <div className="sim-bottom-overlays"><div className="sim-chart"><div><span>THROUGHPUT HISTORY</span><span>{maxProduction.toFixed(0)} t/hr</span></div><svg viewBox="0 0 240 50" aria-label="Generated throughput history"><path d="M0 45H240" stroke="#ffffff25" fill="none" /><path d={path} stroke="#f2bf59" strokeWidth="2" fill="none" /></svg></div><div className="sim-scene-caption"><span>Orbit by dragging · Scroll to zoom · Select a truck</span><span className={stats.fps > 0 && stats.fps < 30 ? 'slow' : ''}>{stats.fps || '—'} FPS <i>·</i> {stats.calls} draw calls</span></div></div>
-      </section>
-      <aside className="sim-sidebar"><nav className="sim-tabs" aria-label="Simulator panels">{([{ id: 'controls', label: 'Configure', icon: SlidersHorizontal }, { id: 'telemetry', label: 'Telemetry', icon: Activity }, { id: 'memory', label: 'Memory', icon: History }] as const).map(({ id, label, icon: Icon }) => <button key={id} className={tab === id ? 'active' : ''} aria-pressed={tab === id} onClick={() => setTab(id)}><Icon size={14} />{label}</button>)}</nav><div className="sim-sidebar-content">{tab === 'controls' && <Controls config={frame.config} disabled={readonly} onApply={sim.apply} onMessage={sim.setMessage} onTreatment={sim.treatment} />}{tab === 'telemetry' && <Telemetry frame={frame} selected={selected} onSelect={onSelect} onNote={sim.note} disabled={readonly} onSeek={sim.seek} />}{tab === 'memory' && <Memories runs={sim.runs} current={frame} onOpen={sim.openMemory} onRemove={sim.removeMemory} onSave={sim.saveMemory} />}</div><div className="sim-sidebar-status" role="status">{sim.message}</div></aside>
-    </div>
-    <section className="sim-transport" aria-label="Simulation playback and history"><div className="sim-transport-actions"><button className="sim-play" onClick={sim.togglePlay} disabled={frame.time >= MAX_SECONDS && !readonly} aria-label={readonly ? 'Return to live simulation and play' : sim.playing ? 'Pause simulation' : 'Start simulation'}>{sim.playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}{readonly ? 'Resume live' : sim.playing ? 'Pause' : 'Play'}</button><select aria-label="Simulation speed" value={sim.speed} onChange={(e) => sim.setSpeed(Number(e.target.value))}>{[1, 10, 30, 60, 120].map((speed) => <option key={speed} value={speed}>{speed}× speed</option>)}</select><button className="sim-icon-button" aria-label="Start fresh with current live settings" title="Start a new run with current live settings. Save the existing run first." onClick={() => { sim.startNew(sim.liveConfig); setFollow(false); setCameraRevision((n) => n + 1); }}><RotateCcw size={17} /></button></div><div className="sim-history-scrubber"><div><span>{readonly ? sim.savedView ? 'SAVED RUN REPLAY' : 'REPLAYING RECORDED HISTORY' : 'LIVE RUN HISTORY'}</span><strong>{duration(frame.time)} <small>/ {duration(endTime)}</small></strong></div><input type="range" aria-label="Recorded simulation time" min={0} max={Math.max(1, endTime)} step={sim.savedView ? 10 : 1} value={frame.time} disabled={endTime < 1} onChange={(e) => sim.seek(Number(e.target.value))} /><div><span>START</span><button onClick={sim.returnLive}>{readonly ? 'RETURN TO LIVE →' : 'LIVE EDGE'}</button></div></div><button className="sim-save-button" onClick={() => { sim.saveMemory(); setTab('memory'); }} disabled={sim.liveTime < 1}><Save size={15} />Save run</button></section>
-    <footer className="sim-footer"><span><i />SIMULATED DATA · Configurable operational model · Independent university prototype · Not affiliated with Caterpillar Inc.</span><span>1 s simulation steps / LOCAL</span></footer>
-  </main>;
+  const status = mode === 'memory' ? 'Replaying memory' : mode === 'history' ? 'Viewing history' : sim.playing ? 'Simulating' : live.time ? 'Paused' : 'Ready';
+  const tabs: { id: Tab; label: string; icon: typeof Activity; badge?: string }[] = [
+    { id: 'conditions', label: 'Conditions', icon: SlidersHorizontal },
+    { id: 'machines', label: 'Machines', icon: Activity },
+    { id: 'memory', label: 'Memory', icon: History, badge: sim.stored.length ? String(sim.stored.length) : undefined },
+  ];
+
+  return <div className={`app ${drawer ? 'drawer-open' : ''}`}>
+    <header className="topbar">
+      <a className="brand" href="/" aria-label="Cat Track home">
+        <span className="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9" /><path d="M12 7v5l3 2" /><path d="M17 3h4v4" /></svg></span>
+        <span><strong>Cat Track</strong><small>Jobsite time machine</small></span>
+      </a>
+      <div className="run-title">
+        <strong title={live.config.name}>{mode === 'memory' && sim.memory ? sim.memory.name : live.config.name}</strong>
+        <span className={`run-status ${mode} ${sim.playing ? 'is-playing' : ''}`}><i />{status}</span>
+      </div>
+      <div className="topbar-end">
+        <span className="sim-badge" title="Every number and machine on this page is produced by an illustrative simulation model."><i />Simulated data</span>
+        <button className="icon-btn" onClick={showHelp} aria-label="Shortcuts and help" aria-keyshortcuts="?"><CircleHelp size={18} /></button>
+        <a className="text-link" href="?view=prototype">Original prototype</a>
+        <button className="icon-btn drawer-toggle" onClick={() => setDrawer((v) => !v)} aria-expanded={drawer} aria-controls="side-panel" aria-label="Toggle side panel"><PanelRightOpen size={18} /></button>
+      </div>
+    </header>
+
+    <main className="stage" aria-label="3D jobsite">
+      <World config={frame.config} motionRef={sim.motionRef} selected={selected} onSelect={select} follow={follow && !!selected} onFollowEnd={endFollow}
+        labels={prefs.labels} economy={prefs.economy} view={view} reducedMotion={reducedMotion} onStats={onStats} onLowFps={onLowFps} />
+      <Kpis frame={frame} baseline={sim.baseline} />
+      <StageHud frame={frame} mode={mode} liveTime={live.time} memoryName={sim.memory?.name} selected={selected} follow={follow} view={view.name}
+        labels={prefs.labels} economy={prefs.economy} showStats={showStats} stats={stats}
+        onView={requestView} onLabels={() => updatePrefs({ labels: !prefs.labels })} onEconomy={() => updatePrefs({ economy: !prefs.economy })} onStats={() => setShowStats((v) => !v)}
+        onFollow={setFollow} onSelect={select} onReturnLive={sim.returnLive} onBranch={requestBranch} />
+      {!welcome && prefs.guide && <Guide steps={steps} onAction={guideAction} onClose={() => updatePrefs({ guide: false })} />}
+      {!welcome && prefs.hint && <div className="hint-chip" onPointerDown={() => updatePrefs({ hint: false })}>Drag to orbit · Scroll to zoom · Click a truck<button className="icon-btn" aria-label="Dismiss tip" onClick={() => updatePrefs({ hint: false })}><X size={13} /></button></div>}
+      {welcome && <Welcome
+        onStart={(config) => { setWelcome(false); updatePrefs({ welcomed: true }); setDraftState(config); sim.startNew(config); sim.setSpeed(10); setTimeout(() => sim.togglePlay(), 0); }}
+        onExplore={() => { setWelcome(false); updatePrefs({ welcomed: true }); openTab('conditions'); }} />}
+    </main>
+
+    <Timeline frame={frame} config={frame.config} mode={mode} edge={edge} playing={sim.playing} speed={sim.speed} series={sim.series} seriesLength={sim.seriesLength}
+      baseline={sim.baseline?.series ?? null} events={sim.events} unsaved={sim.unsaved} linked={!!sim.linkedId}
+      onSpeed={sim.setSpeed} onToggle={sim.togglePlay} onSeek={sim.seek} setPlaying={sim.setPlaying}
+      onSave={() => sim.save()} onNewRun={() => requestNewRun(live.config)} />
+
+    <aside className="side" id="side-panel" aria-label="Simulation panels">
+      <nav className="tabs" role="tablist" aria-label="Panels">
+        {tabs.map(({ id, label, icon: Icon, badge }) => <button key={id} role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls={`panel-${id}`} className={tab === id ? 'is-on' : ''} onClick={() => setTab(id)}>
+          <Icon size={15} />{label}{badge && <span className="tab-badge">{badge}</span>}
+        </button>)}
+        <button className="icon-btn drawer-close" aria-label="Close panel" onClick={() => setDrawer(false)}><X size={16} /></button>
+      </nav>
+      <div className="side-scroll" ref={scroller} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {tab === 'conditions' && <ConditionsPanel draft={draft} setDraft={setDraft} applied={mode === 'live' ? live.config : frame.config} mode={mode} onApply={handleApply} onTreatment={sim.treatment} notify={notify}
+          viewedAt={simClock(frame.time, frame.config, true)} onReturnLive={sim.returnLive} onBranch={requestBranch} />}
+        {tab === 'machines' && <MachinesPanel frame={frame} events={sim.events} mode={mode} selected={selected} follow={follow} onSelect={select} onFollow={setFollow} onNote={sim.note} onSeek={sim.seek} />}
+        {tab === 'memory' && <MemoryPanel stored={sim.stored} live={live} frame={frame} mode={mode} memory={sim.memory} unsaved={sim.unsaved} linkedId={sim.linkedId}
+          baseline={sim.baseline} baselineId={sim.baselineId} onSave={sim.save} onOpen={sim.openMemory} onClose={sim.returnLive} onRemove={requestRemove}
+          onRename={sim.renameMemory} onBaseline={sim.setBaselineId} onUseConditions={reuseConditions} />}
+      </div>
+    </aside>
+    <div className="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
+
+    <footer className="footer"><span><i />Simulated data · Illustrative operating model · Independent university prototype · Not affiliated with Caterpillar Inc.</span><span>Memories stay in this browser</span></footer>
+    <Toasts toasts={toasts} dismiss={dismiss} />
+    {dialog && <Dialog title={dialog.title} icon={dialog.icon} actions={dialog.actions} onClose={close}>{dialog.body}</Dialog>}
+  </div>;
 }
