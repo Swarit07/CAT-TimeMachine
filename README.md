@@ -1,20 +1,14 @@
 # Cat Track: Jobsite Time Machine
 
-Don't just monitor your jobsite. Remember it.
+A configurable 3D jobsite simulator with rewindable operational memory, built for the Cat Track: Memory for Physical AI hackathon challenge. All assets and telemetry are simulated; this is an independent university prototype.
 
-A local university hackathon prototype that lets a site superintendent rewind a simulated production slowdown. All assets, observations, and events are simulated. The project is independent of Caterpillar Inc.
+## Current state
 
-## Current milestone: M1
+The local `simulation-lab` branch contains the new simulator: procedural 3D terrain and machinery, generated truck cycles and production, editable operating conditions, telemetry, human notes, recorded history, scenario import/export, and saved-run replay/comparison.
 
-- Dark industrial layout with a labeled 2D site schematic.
-- Scrubbable timeline from 1:20 PM to 2:18 PM.
-- Production, rainfall, road speed, queue, and excavator idle metrics.
-- Five clickable event cards with schematic highlights and chronological narration.
-- Play/pause, one-minute keyboard stepping, baseline rewind, and Demo Reset.
-- Pure state interpolation and both current/historical datasets.
-- Locally bundled fonts and assets; no backend, account, API key, or external runtime data.
+This implementation passes 19 model/data tests and a production build. **Browser interaction, visual quality, and GPU performance remain unverified. It has not been pushed or deployed.** The engine is illustrative, not calibrated engineering physics. Automatic similar-event retrieval and AI recommendations are not implemented.
 
-The 3D scene and historical-event navigation are upcoming milestones. The current schematic is not a finished 3D demo. Historical data is prepared but not yet reachable from the interface.
+For the complete migration brief and premium design priorities, read [CLAUDE_HANDOFF.md](CLAUDE_HANDOFF.md). Claude Code also has a short entry point in [CLAUDE.md](CLAUDE.md). Mandatory push requirements are in [AGENTS.md](AGENTS.md).
 
 ## Run locally
 
@@ -25,62 +19,26 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173. For the built demo:
-
-```sh
-npm run build
-npm run preview
-```
-
-Open http://127.0.0.1:4173. Keep this local server running for an internet-disconnected presentation. No service worker or cold-load offline cache is implemented.
-
-## Controls
-
-| Control | Result |
-| --- | --- |
-| Drag timeline | Change the current time and pause playback |
-| Click an event card or timeline marker | Jump to that time and highlight its schematic feature |
-| Space | Play/pause when focus is outside an interactive control |
-| Left/right arrows | Step one minute when focus is outside an interactive control |
-| R or Demo Reset | Return to 2:18 PM, pause, open insights, clear highlight |
-| Rewind button | Return to 1:20 PM baseline |
-| Panel button | Collapse/reopen insights |
-
-Native controls retain their standard keyboard behavior when focused.
-
-## Check
+Open <http://127.0.0.1:5173/>. The simulator starts paused: choose conditions, apply changes, and press Play. Save a run before changing fleet/site structure or resetting, which begins a new run.
 
 ```sh
 npm test
 npm run build
+npm run preview
 ```
 
-Eight tests cover exact episode keyframes, rain onset, forward/backward determinism, bounded interpolation, invalid input, timestamps, and chronology. The production build and a React render/server smoke check passed at M1. Visual browser QA remains pending because the configured gstack browser could not launch under the current macOS sandbox permissions.
+The built preview uses <http://127.0.0.1:4173/>. All runtime assets are bundled locally; no API key is required. Browser offline behavior is not yet verified and no service worker is implemented.
 
-## Structure
+## Saved original
 
-```text
-src/
-  App.tsx                    Playback and selection state
-  components/                Header, timeline, insights, metrics, site schematic
-  data/
-    timeline.ts              Today's episode and pure getState(minute, episode)
-    historicalEpisode.ts     September 18 and recorded resolution
-    insights.ts              Simulated event cards and chronological summaries
-    timeline.test.ts         State and chronology checks
-  styles.css                 Local fonts, colors, layout, responsive rules
-```
+The earlier scripted 2D prototype is preserved at `?view=prototype`, in Git tag `prototype-v1`, and in the sibling `cat-track-prototype-v1.zip`. Its components/data remain in the source tree. New simulator files are in `src/simulator/` and `src/scene/`.
 
-Product references are preserved in `SPEC.md`, `BUILD_HANDOFF.md`, and `CONTEXT_BRIEF.md`. Current milestone decisions and remaining work are in `docs/BUILD_STATUS.md`.
+## Product references
 
-## Next milestone
-
-M2 replaces the central schematic with a procedural 3D site: excavator, three haul trucks, East Haul Road, loading and dump areas. Use React Three Fiber 9 and Drei 10 with the current React 19 installation, confirming peer dependencies at installation. The data and controls are already separated from the renderer.
+`SPEC.md`, `BUILD_HANDOFF.md`, and `CONTEXT_BRIEF.md` are the unchanged supplied references. They describe the earlier scripted concept; the user's later request for customizable simulation supersedes that implementation scope. [docs/BUILD_STATUS.md](docs/BUILD_STATUS.md) records verification status.
 
 ## Git and deployment
 
-The project uses branch `main` with `origin` pointing to [Swarit07/ProductSpaceHackathon](https://github.com/Swarit07/ProductSpaceHackathon). No deployment has been created.
+Remote: [Swarit07/ProductSpaceHackathon](https://github.com/Swarit07/ProductSpaceHackathon). New local work is not necessarily available in a fresh remote clone; see the handoff and inspect current Git status.
 
-The production output is the `dist/` directory. For a future Vercel deployment, installing the CLI with `npm i -g vercel` enables deployment and log commands. It is not needed to develop or present this local prototype.
-
-Official setup references: [Vite](https://vite.dev/guide/), [React](https://react.dev/reference/react/useEffect), [Vercel project configuration](https://vercel.com/docs/project-configuration).
+No deployment exists. A future Vercel deployment is optional: installing its CLI with `npm i -g vercel` enables environment, deployment, and log commands. It is not required for local development or presentation.
