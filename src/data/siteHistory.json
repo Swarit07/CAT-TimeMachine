@@ -1,0 +1,2587 @@
+{
+ "site": "Ridgeway Quarry (simulated)",
+ "disclosure": "Simulated example week. Weather, protest details, and every figure are generated for this prototype by the Cat Track operating model; they are not real records or Caterpillar telemetry.",
+ "typicalProcessed": 2828,
+ "days": [
+  {
+   "date": "2026-09-28",
+   "weekday": "Monday",
+   "target": 2900,
+   "processed": 1962,
+   "pctOfTarget": 68,
+   "delivered": 2015,
+   "wasteT": 450,
+   "withoutIncidents": 2828,
+   "downPctInModel": 31,
+   "vsTypicalPct": -31,
+   "weather": [
+    {
+     "hour": "7 AM",
+     "tempF": 52,
+     "rainMmHr": 0,
+     "windMph": 9,
+     "wind": "NW",
+     "sky": "Overcast"
+    },
+    {
+     "hour": "8 AM",
+     "tempF": 55,
+     "rainMmHr": 0,
+     "windMph": 9,
+     "wind": "NW",
+     "sky": "Overcast"
+    },
+    {
+     "hour": "9 AM",
+     "tempF": 58,
+     "rainMmHr": 0,
+     "windMph": 9,
+     "wind": "NW",
+     "sky": "Mostly cloudy"
+    },
+    {
+     "hour": "10 AM",
+     "tempF": 61,
+     "rainMmHr": 0,
+     "windMph": 9,
+     "wind": "NW",
+     "sky": "Partly cloudy"
+    }
+   ],
+   "incidents": [
+    {
+     "kind": "protest-roadblock",
+     "road": "north-access",
+     "roadLabel": "North pit access",
+     "where": "North pit access, at the gate where it meets the county road",
+     "start": "8:05 AM",
+     "end": "9:20 AM",
+     "minutes": 75,
+     "reason": "Neighbors objecting to haul-truck dust and noise on the county road",
+     "group": "Residents from the adjacent subdivision",
+     "headcount": 25,
+     "trigger": "A blasting notice for the north pit was posted on Friday",
+     "resolution": "Left after the site manager and a sheriff’s deputy agreed to a community meeting on Thursday",
+     "weather": {
+      "hour": "8 AM",
+      "tempF": 55,
+      "rainMmHr": 0,
+      "windMph": 9,
+      "wind": "NW",
+      "sky": "Overcast"
+     },
+     "roadWetnessPct": 0,
+     "trucksBlocked": [
+      {
+       "id": "T-01",
+       "firstBlocked": "8:06 AM",
+       "minutes": 74,
+       "payloadT": 41,
+       "material": "ore",
+       "where": "North pit"
+      },
+      {
+       "id": "T-03",
+       "firstBlocked": "8:06 AM",
+       "minutes": 73,
+       "payloadT": 0,
+       "material": "empty",
+       "where": "Primary crusher"
+      }
+     ],
+     "trucksReassigned": [],
+     "crusherRateBeforeTph": 616,
+     "crusherRateDuringTph": 33,
+     "tonnesLostInModel": 865
+    }
+   ],
+   "decisions": "8:05 AM Protest sit-in blocks North pit access · 9:20 AM Protest cleared: North pit access reopened",
+   "notes": [
+    "8:15 AM North pit trucks held at the face; dispatch moved what it could to the west face",
+    "9:25 AM Group left; north access reopened and checked"
+   ],
+   "events": [
+    {
+     "clock": "7:00 AM",
+     "kind": "operation",
+     "title": "Shift started",
+     "detail": "Target 2,900 t processed by 11:00 AM. 5 trucks. Scheduled: T-04 service at 9:00 AM. All values are simulated."
+    },
+    {
+     "clock": "7:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:22 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:34 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:46 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:59 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:05 AM",
+     "kind": "intervention",
+     "title": "Protest sit-in blocks North pit access",
+     "detail": "North pit access: open → closed · Protest sit-in: none → North pit access"
+    },
+    {
+     "clock": "8:05 AM",
+     "kind": "operation",
+     "title": "No open route",
+     "detail": "T-01 is loaded at North pit but has no open road to the crusher. It waits in the loading bay."
+    },
+    {
+     "clock": "8:15 AM",
+     "kind": "note",
+     "title": "Superintendent note",
+     "detail": "North pit trucks held at the face; dispatch moved what it could to the west face"
+    },
+    {
+     "clock": "8:54 AM",
+     "kind": "operation",
+     "title": "Operation stalled",
+     "detail": "2 trucks have no open route. Reopen a road or change the routing rule."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "operation",
+     "title": "T-04 due for service",
+     "detail": "Scheduled 45 min service at the ready line. It finishes its current load first."
+    },
+    {
+     "clock": "9:20 AM",
+     "kind": "intervention",
+     "title": "Protest cleared: North pit access reopened",
+     "detail": "North pit access: closed → open · Protest sit-in: North pit access → none"
+    },
+    {
+     "clock": "9:25 AM",
+     "kind": "note",
+     "title": "Superintendent note",
+     "detail": "Group left; north access reopened and checked"
+    },
+    {
+     "clock": "9:25 AM",
+     "kind": "operation",
+     "title": "T-04 in service",
+     "detail": "Out of production for 45 min (scheduled), in a service bay."
+    },
+    {
+     "clock": "9:28 AM",
+     "kind": "operation",
+     "title": "25% of target processed",
+     "detail": "725 of 2,900 t have left the crusher; 756 t have been delivered to it."
+    },
+    {
+     "clock": "9:29 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "10:10 AM",
+     "kind": "operation",
+     "title": "T-04 back from service",
+     "detail": "45 min of scheduled service at the ready line, plus the drive there."
+    },
+    {
+     "clock": "10:25 AM",
+     "kind": "operation",
+     "title": "50% of target processed",
+     "detail": "1,450 of 2,900 t have left the crusher; 1,468 t have been delivered to it."
+    },
+    {
+     "clock": "11:00 AM",
+     "kind": "operation",
+     "title": "Shift ended before the target",
+     "detail": "1,962 of 2,900 t processed (68%). 53 t remained in the crusher buffer."
+    }
+   ],
+   "series": [
+    {
+     "time": 0,
+     "clock": "7:00 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 300,
+     "clock": "7:05 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 600,
+     "clock": "7:10 AM",
+     "processed": 13,
+     "delivered": 41
+    },
+    {
+     "time": 900,
+     "clock": "7:15 AM",
+     "processed": 71,
+     "delivered": 82
+    },
+    {
+     "time": 1200,
+     "clock": "7:20 AM",
+     "processed": 110,
+     "delivered": 123
+    },
+    {
+     "time": 1500,
+     "clock": "7:25 AM",
+     "processed": 167,
+     "delivered": 205
+    },
+    {
+     "time": 1800,
+     "clock": "7:30 AM",
+     "processed": 209,
+     "delivered": 246
+    },
+    {
+     "time": 2100,
+     "clock": "7:35 AM",
+     "processed": 266,
+     "delivered": 287
+    },
+    {
+     "time": 2400,
+     "clock": "7:40 AM",
+     "processed": 328,
+     "delivered": 328
+    },
+    {
+     "time": 2700,
+     "clock": "7:45 AM",
+     "processed": 369,
+     "delivered": 369
+    },
+    {
+     "time": 3000,
+     "clock": "7:50 AM",
+     "processed": 420,
+     "delivered": 451
+    },
+    {
+     "time": 3300,
+     "clock": "7:55 AM",
+     "processed": 462,
+     "delivered": 492
+    },
+    {
+     "time": 3600,
+     "clock": "8:00 AM",
+     "processed": 520,
+     "delivered": 533
+    },
+    {
+     "time": 3900,
+     "clock": "8:05 AM",
+     "processed": 574,
+     "delivered": 574
+    },
+    {
+     "time": 4200,
+     "clock": "8:10 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 4500,
+     "clock": "8:15 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 4800,
+     "clock": "8:20 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 5100,
+     "clock": "8:25 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 5400,
+     "clock": "8:30 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 5700,
+     "clock": "8:35 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 6000,
+     "clock": "8:40 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 6300,
+     "clock": "8:45 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 6600,
+     "clock": "8:50 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 6900,
+     "clock": "8:55 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 7200,
+     "clock": "9:00 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 7500,
+     "clock": "9:05 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 7800,
+     "clock": "9:10 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 8100,
+     "clock": "9:15 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 8400,
+     "clock": "9:20 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 8700,
+     "clock": "9:25 AM",
+     "processed": 672,
+     "delivered": 674
+    },
+    {
+     "time": 9000,
+     "clock": "9:30 AM",
+     "processed": 746,
+     "delivered": 756
+    },
+    {
+     "time": 9300,
+     "clock": "9:35 AM",
+     "processed": 786,
+     "delivered": 821
+    },
+    {
+     "time": 9600,
+     "clock": "9:40 AM",
+     "processed": 861,
+     "delivered": 862
+    },
+    {
+     "time": 9900,
+     "clock": "9:45 AM",
+     "processed": 920,
+     "delivered": 968
+    },
+    {
+     "time": 10200,
+     "clock": "9:50 AM",
+     "processed": 980,
+     "delivered": 1009
+    },
+    {
+     "time": 10500,
+     "clock": "9:55 AM",
+     "processed": 1054,
+     "delivered": 1074
+    },
+    {
+     "time": 10800,
+     "clock": "10:00 AM",
+     "processed": 1115,
+     "delivered": 1115
+    },
+    {
+     "time": 11100,
+     "clock": "10:05 AM",
+     "processed": 1180,
+     "delivered": 1180
+    },
+    {
+     "time": 11400,
+     "clock": "10:10 AM",
+     "processed": 1236,
+     "delivered": 1262
+    },
+    {
+     "time": 11700,
+     "clock": "10:15 AM",
+     "processed": 1300,
+     "delivered": 1326
+    },
+    {
+     "time": 12000,
+     "clock": "10:20 AM",
+     "processed": 1365,
+     "delivered": 1367
+    },
+    {
+     "time": 12300,
+     "clock": "10:25 AM",
+     "processed": 1440,
+     "delivered": 1468
+    },
+    {
+     "time": 12600,
+     "clock": "10:30 AM",
+     "processed": 1512,
+     "delivered": 1550
+    },
+    {
+     "time": 12900,
+     "clock": "10:35 AM",
+     "processed": 1587,
+     "delivered": 1650
+    },
+    {
+     "time": 13200,
+     "clock": "10:40 AM",
+     "processed": 1662,
+     "delivered": 1691
+    },
+    {
+     "time": 13500,
+     "clock": "10:45 AM",
+     "processed": 1737,
+     "delivered": 1792
+    },
+    {
+     "time": 13800,
+     "clock": "10:50 AM",
+     "processed": 1812,
+     "delivered": 1833
+    },
+    {
+     "time": 14100,
+     "clock": "10:55 AM",
+     "processed": 1887,
+     "delivered": 1910
+    },
+    {
+     "time": 14400,
+     "clock": "11:00 AM",
+     "processed": 1962,
+     "delivered": 2015
+    }
+   ],
+   "log": "Shift log, Ridgeway Quarry, Monday 2026-09-28\n7:00 AM shift start\n8:05 AM protesters blocking north pit access\n9:20 AM protest cleared on north pit access\n8:15 AM note: North pit trucks held at the face; dispatch moved what it could to the west face\n9:25 AM note: Group left; north access reopened and checked"
+  },
+  {
+   "date": "2026-09-29",
+   "weekday": "Tuesday",
+   "target": 2900,
+   "processed": 2828,
+   "pctOfTarget": 98,
+   "delivered": 2896,
+   "wasteT": 450,
+   "withoutIncidents": null,
+   "downPctInModel": null,
+   "vsTypicalPct": 0,
+   "weather": [
+    {
+     "hour": "7 AM",
+     "tempF": 54,
+     "rainMmHr": 0,
+     "windMph": 5,
+     "wind": "S",
+     "sky": "Sunny"
+    },
+    {
+     "hour": "8 AM",
+     "tempF": 59,
+     "rainMmHr": 0,
+     "windMph": 5,
+     "wind": "S",
+     "sky": "Sunny"
+    },
+    {
+     "hour": "9 AM",
+     "tempF": 64,
+     "rainMmHr": 0,
+     "windMph": 5,
+     "wind": "S",
+     "sky": "Sunny"
+    },
+    {
+     "hour": "10 AM",
+     "tempF": 68,
+     "rainMmHr": 0,
+     "windMph": 5,
+     "wind": "S",
+     "sky": "Sunny"
+    }
+   ],
+   "incidents": [],
+   "decisions": "No decisions recorded: the shift ran as planned.",
+   "notes": [
+    "10:30 AM Clean day, both faces steady"
+   ],
+   "events": [
+    {
+     "clock": "7:00 AM",
+     "kind": "operation",
+     "title": "Shift started",
+     "detail": "Target 2,900 t processed by 11:00 AM. 5 trucks. Scheduled: T-04 service at 9:00 AM. All values are simulated."
+    },
+    {
+     "clock": "7:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:22 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:34 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:46 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:59 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:20 AM",
+     "kind": "operation",
+     "title": "25% of target processed",
+     "detail": "725 of 2,900 t have left the crusher; 738 t have been delivered to it."
+    },
+    {
+     "clock": "8:23 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:36 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:47 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "operation",
+     "title": "T-04 due for service",
+     "detail": "Scheduled 45 min service at the ready line. It is heading there now."
+    },
+    {
+     "clock": "9:03 AM",
+     "kind": "operation",
+     "title": "T-04 in service",
+     "detail": "Out of production for 45 min (scheduled), in a service bay."
+    },
+    {
+     "clock": "9:21 AM",
+     "kind": "operation",
+     "title": "50% of target processed",
+     "detail": "1,450 of 2,900 t have left the crusher; 1,484 t have been delivered to it."
+    },
+    {
+     "clock": "9:48 AM",
+     "kind": "operation",
+     "title": "T-04 back from service",
+     "detail": "45 min of scheduled service at the ready line, plus the drive there."
+    },
+    {
+     "clock": "10:09 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "10:16 AM",
+     "kind": "operation",
+     "title": "75% of target processed",
+     "detail": "2,175 of 2,900 t have left the crusher; 2,207 t have been delivered to it."
+    },
+    {
+     "clock": "10:30 AM",
+     "kind": "note",
+     "title": "Superintendent note",
+     "detail": "Clean day, both faces steady"
+    },
+    {
+     "clock": "11:00 AM",
+     "kind": "operation",
+     "title": "Shift ended before the target",
+     "detail": "2,828 of 2,900 t processed (98%). 68 t remained in the crusher buffer."
+    }
+   ],
+   "series": [
+    {
+     "time": 0,
+     "clock": "7:00 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 300,
+     "clock": "7:05 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 600,
+     "clock": "7:10 AM",
+     "processed": 13,
+     "delivered": 41
+    },
+    {
+     "time": 900,
+     "clock": "7:15 AM",
+     "processed": 71,
+     "delivered": 82
+    },
+    {
+     "time": 1200,
+     "clock": "7:20 AM",
+     "processed": 110,
+     "delivered": 123
+    },
+    {
+     "time": 1500,
+     "clock": "7:25 AM",
+     "processed": 167,
+     "delivered": 205
+    },
+    {
+     "time": 1800,
+     "clock": "7:30 AM",
+     "processed": 209,
+     "delivered": 246
+    },
+    {
+     "time": 2100,
+     "clock": "7:35 AM",
+     "processed": 266,
+     "delivered": 287
+    },
+    {
+     "time": 2400,
+     "clock": "7:40 AM",
+     "processed": 328,
+     "delivered": 328
+    },
+    {
+     "time": 2700,
+     "clock": "7:45 AM",
+     "processed": 369,
+     "delivered": 369
+    },
+    {
+     "time": 3000,
+     "clock": "7:50 AM",
+     "processed": 420,
+     "delivered": 451
+    },
+    {
+     "time": 3300,
+     "clock": "7:55 AM",
+     "processed": 462,
+     "delivered": 492
+    },
+    {
+     "time": 3600,
+     "clock": "8:00 AM",
+     "processed": 520,
+     "delivered": 533
+    },
+    {
+     "time": 3900,
+     "clock": "8:05 AM",
+     "processed": 574,
+     "delivered": 574
+    },
+    {
+     "time": 4200,
+     "clock": "8:10 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 4500,
+     "clock": "8:15 AM",
+     "processed": 673,
+     "delivered": 697
+    },
+    {
+     "time": 4800,
+     "clock": "8:20 AM",
+     "processed": 715,
+     "delivered": 738
+    },
+    {
+     "time": 5100,
+     "clock": "8:25 AM",
+     "processed": 772,
+     "delivered": 779
+    },
+    {
+     "time": 5400,
+     "clock": "8:30 AM",
+     "processed": 820,
+     "delivered": 820
+    },
+    {
+     "time": 5700,
+     "clock": "8:35 AM",
+     "processed": 861,
+     "delivered": 902
+    },
+    {
+     "time": 6000,
+     "clock": "8:40 AM",
+     "processed": 926,
+     "delivered": 943
+    },
+    {
+     "time": 6300,
+     "clock": "8:45 AM",
+     "processed": 967,
+     "delivered": 984
+    },
+    {
+     "time": 6600,
+     "clock": "8:50 AM",
+     "processed": 1031,
+     "delivered": 1049
+    },
+    {
+     "time": 6900,
+     "clock": "8:55 AM",
+     "processed": 1090,
+     "delivered": 1090
+    },
+    {
+     "time": 7200,
+     "clock": "9:00 AM",
+     "processed": 1155,
+     "delivered": 1207
+    },
+    {
+     "time": 7500,
+     "clock": "9:05 AM",
+     "processed": 1230,
+     "delivered": 1272
+    },
+    {
+     "time": 7800,
+     "clock": "9:10 AM",
+     "processed": 1305,
+     "delivered": 1313
+    },
+    {
+     "time": 8100,
+     "clock": "9:15 AM",
+     "processed": 1378,
+     "delivered": 1378
+    },
+    {
+     "time": 8400,
+     "clock": "9:20 AM",
+     "processed": 1431,
+     "delivered": 1460
+    },
+    {
+     "time": 8700,
+     "clock": "9:25 AM",
+     "processed": 1495,
+     "delivered": 1525
+    },
+    {
+     "time": 9000,
+     "clock": "9:30 AM",
+     "processed": 1561,
+     "delivered": 1566
+    },
+    {
+     "time": 9300,
+     "clock": "9:35 AM",
+     "processed": 1626,
+     "delivered": 1630
+    },
+    {
+     "time": 9600,
+     "clock": "9:40 AM",
+     "processed": 1677,
+     "delivered": 1712
+    },
+    {
+     "time": 9900,
+     "clock": "9:45 AM",
+     "processed": 1741,
+     "delivered": 1777
+    },
+    {
+     "time": 10200,
+     "clock": "9:50 AM",
+     "processed": 1808,
+     "delivered": 1818
+    },
+    {
+     "time": 10500,
+     "clock": "9:55 AM",
+     "processed": 1870,
+     "delivered": 1883
+    },
+    {
+     "time": 10800,
+     "clock": "10:00 AM",
+     "processed": 1934,
+     "delivered": 1960
+    },
+    {
+     "time": 11100,
+     "clock": "10:05 AM",
+     "processed": 2009,
+     "delivered": 2025
+    },
+    {
+     "time": 11400,
+     "clock": "10:10 AM",
+     "processed": 2084,
+     "delivered": 2142
+    },
+    {
+     "time": 11700,
+     "clock": "10:15 AM",
+     "processed": 2159,
+     "delivered": 2207
+    },
+    {
+     "time": 12000,
+     "clock": "10:20 AM",
+     "processed": 2233,
+     "delivered": 2284
+    },
+    {
+     "time": 12300,
+     "clock": "10:25 AM",
+     "processed": 2308,
+     "delivered": 2349
+    },
+    {
+     "time": 12600,
+     "clock": "10:30 AM",
+     "processed": 2383,
+     "delivered": 2390
+    },
+    {
+     "time": 12900,
+     "clock": "10:35 AM",
+     "processed": 2458,
+     "delivered": 2490
+    },
+    {
+     "time": 13200,
+     "clock": "10:40 AM",
+     "processed": 2531,
+     "delivered": 2531
+    },
+    {
+     "time": 13500,
+     "clock": "10:45 AM",
+     "processed": 2603,
+     "delivered": 2649
+    },
+    {
+     "time": 13800,
+     "clock": "10:50 AM",
+     "processed": 2678,
+     "delivered": 2714
+    },
+    {
+     "time": 14100,
+     "clock": "10:55 AM",
+     "processed": 2753,
+     "delivered": 2790
+    },
+    {
+     "time": 14400,
+     "clock": "11:00 AM",
+     "processed": 2828,
+     "delivered": 2896
+    }
+   ],
+   "log": "Shift log, Ridgeway Quarry, Tuesday 2026-09-29\n7:00 AM shift start\n10:30 AM note: Clean day, both faces steady"
+  },
+  {
+   "date": "2026-09-30",
+   "weekday": "Wednesday",
+   "target": 2900,
+   "processed": 2679,
+   "pctOfTarget": 92,
+   "delivered": 2755,
+   "wasteT": 450,
+   "withoutIncidents": null,
+   "downPctInModel": null,
+   "vsTypicalPct": -5,
+   "weather": [
+    {
+     "hour": "7 AM",
+     "tempF": 57,
+     "rainMmHr": 0,
+     "windMph": 12,
+     "wind": "SE",
+     "sky": "Cloudy"
+    },
+    {
+     "hour": "8 AM",
+     "tempF": 58,
+     "rainMmHr": 3.2,
+     "windMph": 12,
+     "wind": "SE",
+     "sky": "Showers"
+    },
+    {
+     "hour": "9 AM",
+     "tempF": 58,
+     "rainMmHr": 4.5,
+     "windMph": 12,
+     "wind": "SE",
+     "sky": "Showers"
+    },
+    {
+     "hour": "10 AM",
+     "tempF": 60,
+     "rainMmHr": 1,
+     "windMph": 12,
+     "wind": "SE",
+     "sky": "Light rain"
+    }
+   ],
+   "incidents": [],
+   "decisions": "8:40 AM Routing rule: shortest distance → fastest for conditions · 9:30 AM Grading started: Narrow cut",
+   "notes": [
+    "10:15 AM Cut graded; still slow but holding"
+   ],
+   "events": [
+    {
+     "clock": "7:00 AM",
+     "kind": "operation",
+     "title": "Shift started",
+     "detail": "Target 2,900 t processed by 11:00 AM. 5 trucks. Scheduled: T-04 service at 9:00 AM; rain: From a pasted shift log; soft spot on Narrow cut at 9:20 AM. All values are simulated."
+    },
+    {
+     "clock": "7:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:22 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:34 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:46 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:59 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:00 AM",
+     "kind": "environment",
+     "title": "Rain started",
+     "detail": "3.2 mm/hr for the next hour. Source: From a pasted shift log."
+    },
+    {
+     "clock": "8:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:20 AM",
+     "kind": "operation",
+     "title": "25% of target processed",
+     "detail": "725 of 2,900 t have left the crusher; 738 t have been delivered to it."
+    },
+    {
+     "clock": "8:24 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:37 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:40 AM",
+     "kind": "intervention",
+     "title": "Operating decision changed",
+     "detail": "Routing rule: shortest distance → fastest for conditions"
+    },
+    {
+     "clock": "8:48 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "operation",
+     "title": "T-04 due for service",
+     "detail": "Scheduled 45 min service at the ready line. It is heading there now."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "environment",
+     "title": "Rain intensity changed",
+     "detail": "4.5 mm/hr for the next hour. Source: From a pasted shift log."
+    },
+    {
+     "clock": "9:04 AM",
+     "kind": "operation",
+     "title": "T-04 in service",
+     "detail": "Out of production for 45 min (scheduled), in a service bay."
+    },
+    {
+     "clock": "9:20 AM",
+     "kind": "environment",
+     "title": "Soft spot on Narrow cut",
+     "detail": "A 60 m soft, rutted patch near the middle of the road: modeled +8 points of rolling resistance and a 8 km/h crawl through it until the road is graded."
+    },
+    {
+     "clock": "9:25 AM",
+     "kind": "operation",
+     "title": "50% of target processed",
+     "detail": "1,450 of 2,900 t have left the crusher; 1,460 t have been delivered to it."
+    },
+    {
+     "clock": "9:30 AM",
+     "kind": "intervention",
+     "title": "Grading started: Narrow cut",
+     "detail": "Motor grader working for about 16 min (modeled). Traffic is limited to 10 km/h until it finishes; then the condition resets to 8/100, standing water is reduced, and any soft spot is repaired."
+    },
+    {
+     "clock": "9:30 AM",
+     "kind": "environment",
+     "title": "Narrow cut is wet",
+     "detail": "Modeled surface wetness passed 50%. Wet clay adds the most rolling resistance; loaded trucks climbing grades slow most."
+    },
+    {
+     "clock": "9:31 AM",
+     "kind": "environment",
+     "title": "Waste haul road is wet",
+     "detail": "Modeled surface wetness passed 50%. Wet clay adds the most rolling resistance; loaded trucks climbing grades slow most."
+    },
+    {
+     "clock": "9:46 AM",
+     "kind": "operation",
+     "title": "Grading finished: Narrow cut",
+     "detail": "Condition 32 → 8/100; wetness 60% → 36%; soft spot repaired."
+    },
+    {
+     "clock": "9:46 AM",
+     "kind": "environment",
+     "title": "Narrow cut drying",
+     "detail": "Modeled surface wetness fell below 50%."
+    },
+    {
+     "clock": "9:47 AM",
+     "kind": "environment",
+     "title": "North pit access and West face access are wet",
+     "detail": "Modeled surface wetness passed 50%. Wet clay adds the most rolling resistance; loaded trucks climbing grades slow most."
+    },
+    {
+     "clock": "9:49 AM",
+     "kind": "operation",
+     "title": "T-04 back from service",
+     "detail": "45 min of scheduled service at the ready line, plus the drive there."
+    },
+    {
+     "clock": "9:56 AM",
+     "kind": "environment",
+     "title": "Ready line spur is wet",
+     "detail": "Modeled surface wetness passed 50%. Wet clay adds the most rolling resistance; loaded trucks climbing grades slow most."
+    },
+    {
+     "clock": "10:00 AM",
+     "kind": "environment",
+     "title": "Rain intensity changed",
+     "detail": "1 mm/hr for the next hour. Source: From a pasted shift log."
+    },
+    {
+     "clock": "10:01 AM",
+     "kind": "environment",
+     "title": "Ready line spur drying",
+     "detail": "Modeled surface wetness fell below 50%."
+    },
+    {
+     "clock": "10:04 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "10:09 AM",
+     "kind": "environment",
+     "title": "North pit access and West face access drying",
+     "detail": "Modeled surface wetness fell below 50%."
+    },
+    {
+     "clock": "10:14 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "10:15 AM",
+     "kind": "note",
+     "title": "Superintendent note",
+     "detail": "Cut graded; still slow but holding"
+    },
+    {
+     "clock": "10:21 AM",
+     "kind": "operation",
+     "title": "75% of target processed",
+     "detail": "2,175 of 2,900 t have left the crusher; 2,183 t have been delivered to it."
+    },
+    {
+     "clock": "10:28 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "10:51 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "11:00 AM",
+     "kind": "operation",
+     "title": "Shift ended before the target",
+     "detail": "2,679 of 2,900 t processed (92%). 76 t remained in the crusher buffer."
+    }
+   ],
+   "series": [
+    {
+     "time": 0,
+     "clock": "7:00 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 300,
+     "clock": "7:05 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 600,
+     "clock": "7:10 AM",
+     "processed": 13,
+     "delivered": 41
+    },
+    {
+     "time": 900,
+     "clock": "7:15 AM",
+     "processed": 71,
+     "delivered": 82
+    },
+    {
+     "time": 1200,
+     "clock": "7:20 AM",
+     "processed": 110,
+     "delivered": 123
+    },
+    {
+     "time": 1500,
+     "clock": "7:25 AM",
+     "processed": 167,
+     "delivered": 205
+    },
+    {
+     "time": 1800,
+     "clock": "7:30 AM",
+     "processed": 209,
+     "delivered": 246
+    },
+    {
+     "time": 2100,
+     "clock": "7:35 AM",
+     "processed": 266,
+     "delivered": 287
+    },
+    {
+     "time": 2400,
+     "clock": "7:40 AM",
+     "processed": 328,
+     "delivered": 328
+    },
+    {
+     "time": 2700,
+     "clock": "7:45 AM",
+     "processed": 369,
+     "delivered": 369
+    },
+    {
+     "time": 3000,
+     "clock": "7:50 AM",
+     "processed": 420,
+     "delivered": 451
+    },
+    {
+     "time": 3300,
+     "clock": "7:55 AM",
+     "processed": 462,
+     "delivered": 492
+    },
+    {
+     "time": 3600,
+     "clock": "8:00 AM",
+     "processed": 520,
+     "delivered": 533
+    },
+    {
+     "time": 3900,
+     "clock": "8:05 AM",
+     "processed": 574,
+     "delivered": 574
+    },
+    {
+     "time": 4200,
+     "clock": "8:10 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 4500,
+     "clock": "8:15 AM",
+     "processed": 672,
+     "delivered": 697
+    },
+    {
+     "time": 4800,
+     "clock": "8:20 AM",
+     "processed": 711,
+     "delivered": 738
+    },
+    {
+     "time": 5100,
+     "clock": "8:25 AM",
+     "processed": 774,
+     "delivered": 779
+    },
+    {
+     "time": 5400,
+     "clock": "8:30 AM",
+     "processed": 820,
+     "delivered": 820
+    },
+    {
+     "time": 5700,
+     "clock": "8:35 AM",
+     "processed": 861,
+     "delivered": 861
+    },
+    {
+     "time": 6000,
+     "clock": "8:40 AM",
+     "processed": 918,
+     "delivered": 943
+    },
+    {
+     "time": 6300,
+     "clock": "8:45 AM",
+     "processed": 948,
+     "delivered": 984
+    },
+    {
+     "time": 6600,
+     "clock": "8:50 AM",
+     "processed": 1016,
+     "delivered": 1025
+    },
+    {
+     "time": 6900,
+     "clock": "8:55 AM",
+     "processed": 1087,
+     "delivered": 1090
+    },
+    {
+     "time": 7200,
+     "clock": "9:00 AM",
+     "processed": 1125,
+     "delivered": 1166
+    },
+    {
+     "time": 7500,
+     "clock": "9:05 AM",
+     "processed": 1200,
+     "delivered": 1272
+    },
+    {
+     "time": 7800,
+     "clock": "9:10 AM",
+     "processed": 1272,
+     "delivered": 1272
+    },
+    {
+     "time": 8100,
+     "clock": "9:15 AM",
+     "processed": 1332,
+     "delivered": 1378
+    },
+    {
+     "time": 8400,
+     "clock": "9:20 AM",
+     "processed": 1407,
+     "delivered": 1419
+    },
+    {
+     "time": 8700,
+     "clock": "9:25 AM",
+     "processed": 1448,
+     "delivered": 1460
+    },
+    {
+     "time": 9000,
+     "clock": "9:30 AM",
+     "processed": 1523,
+     "delivered": 1525
+    },
+    {
+     "time": 9300,
+     "clock": "9:35 AM",
+     "processed": 1571,
+     "delivered": 1607
+    },
+    {
+     "time": 9600,
+     "clock": "9:40 AM",
+     "processed": 1646,
+     "delivered": 1671
+    },
+    {
+     "time": 9900,
+     "clock": "9:45 AM",
+     "processed": 1708,
+     "delivered": 1712
+    },
+    {
+     "time": 10200,
+     "clock": "9:50 AM",
+     "processed": 1764,
+     "delivered": 1777
+    },
+    {
+     "time": 10500,
+     "clock": "9:55 AM",
+     "processed": 1829,
+     "delivered": 1859
+    },
+    {
+     "time": 10800,
+     "clock": "10:00 AM",
+     "processed": 1893,
+     "delivered": 1924
+    },
+    {
+     "time": 11100,
+     "clock": "10:05 AM",
+     "processed": 1951,
+     "delivered": 2001
+    },
+    {
+     "time": 11400,
+     "clock": "10:10 AM",
+     "processed": 2005,
+     "delivered": 2025
+    },
+    {
+     "time": 11700,
+     "clock": "10:15 AM",
+     "processed": 2080,
+     "delivered": 2142
+    },
+    {
+     "time": 12000,
+     "clock": "10:20 AM",
+     "processed": 2155,
+     "delivered": 2183
+    },
+    {
+     "time": 12300,
+     "clock": "10:25 AM",
+     "processed": 2230,
+     "delivered": 2248
+    },
+    {
+     "time": 12600,
+     "clock": "10:30 AM",
+     "processed": 2292,
+     "delivered": 2325
+    },
+    {
+     "time": 12900,
+     "clock": "10:35 AM",
+     "processed": 2345,
+     "delivered": 2390
+    },
+    {
+     "time": 13200,
+     "clock": "10:40 AM",
+     "processed": 2420,
+     "delivered": 2431
+    },
+    {
+     "time": 13500,
+     "clock": "10:45 AM",
+     "processed": 2495,
+     "delivered": 2531
+    },
+    {
+     "time": 13800,
+     "clock": "10:50 AM",
+     "processed": 2570,
+     "delivered": 2572
+    },
+    {
+     "time": 14100,
+     "clock": "10:55 AM",
+     "processed": 2613,
+     "delivered": 2613
+    },
+    {
+     "time": 14400,
+     "clock": "11:00 AM",
+     "processed": 2679,
+     "delivered": 2755
+    }
+   ],
+   "log": "Shift log, Ridgeway Quarry, Wednesday 2026-09-30\n7:00 AM shift start\n8:00 AM rain 3.2 mm/hr\n9:00 AM rain 4.5 mm/hr\n10:00 AM rain 1 mm/hr\n8:40 AM routing changed to fastest\n9:20 AM soft spot on narrow cut\n9:30 AM grader sent to narrow cut\n10:15 AM note: Cut graded; still slow but holding"
+  },
+  {
+   "date": "2026-10-01",
+   "weekday": "Thursday",
+   "target": 2900,
+   "processed": 2828,
+   "pctOfTarget": 98,
+   "delivered": 2896,
+   "wasteT": 450,
+   "withoutIncidents": null,
+   "downPctInModel": null,
+   "vsTypicalPct": 0,
+   "weather": [
+    {
+     "hour": "7 AM",
+     "tempF": 50,
+     "rainMmHr": 0,
+     "windMph": 7,
+     "wind": "W",
+     "sky": "Partly cloudy"
+    },
+    {
+     "hour": "8 AM",
+     "tempF": 54,
+     "rainMmHr": 0,
+     "windMph": 7,
+     "wind": "W",
+     "sky": "Partly cloudy"
+    },
+    {
+     "hour": "9 AM",
+     "tempF": 59,
+     "rainMmHr": 0,
+     "windMph": 7,
+     "wind": "W",
+     "sky": "Partly cloudy"
+    },
+    {
+     "hour": "10 AM",
+     "tempF": 63,
+     "rainMmHr": 0,
+     "windMph": 7,
+     "wind": "W",
+     "sky": "Partly cloudy"
+    }
+   ],
+   "incidents": [],
+   "decisions": "No decisions recorded: the shift ran as planned.",
+   "notes": [
+    "9:00 AM Community meeting set for 6 PM at the township hall about dust and blasting"
+   ],
+   "events": [
+    {
+     "clock": "7:00 AM",
+     "kind": "operation",
+     "title": "Shift started",
+     "detail": "Target 2,900 t processed by 11:00 AM. 5 trucks. Scheduled: T-04 service at 9:00 AM. All values are simulated."
+    },
+    {
+     "clock": "7:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:22 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:34 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:46 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:59 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:20 AM",
+     "kind": "operation",
+     "title": "25% of target processed",
+     "detail": "725 of 2,900 t have left the crusher; 738 t have been delivered to it."
+    },
+    {
+     "clock": "8:23 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:36 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:47 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "operation",
+     "title": "T-04 due for service",
+     "detail": "Scheduled 45 min service at the ready line. It is heading there now."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "note",
+     "title": "Superintendent note",
+     "detail": "Community meeting set for 6 PM at the township hall about dust and blasting"
+    },
+    {
+     "clock": "9:03 AM",
+     "kind": "operation",
+     "title": "T-04 in service",
+     "detail": "Out of production for 45 min (scheduled), in a service bay."
+    },
+    {
+     "clock": "9:21 AM",
+     "kind": "operation",
+     "title": "50% of target processed",
+     "detail": "1,450 of 2,900 t have left the crusher; 1,484 t have been delivered to it."
+    },
+    {
+     "clock": "9:48 AM",
+     "kind": "operation",
+     "title": "T-04 back from service",
+     "detail": "45 min of scheduled service at the ready line, plus the drive there."
+    },
+    {
+     "clock": "10:09 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "10:16 AM",
+     "kind": "operation",
+     "title": "75% of target processed",
+     "detail": "2,175 of 2,900 t have left the crusher; 2,207 t have been delivered to it."
+    },
+    {
+     "clock": "11:00 AM",
+     "kind": "operation",
+     "title": "Shift ended before the target",
+     "detail": "2,828 of 2,900 t processed (98%). 68 t remained in the crusher buffer."
+    }
+   ],
+   "series": [
+    {
+     "time": 0,
+     "clock": "7:00 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 300,
+     "clock": "7:05 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 600,
+     "clock": "7:10 AM",
+     "processed": 13,
+     "delivered": 41
+    },
+    {
+     "time": 900,
+     "clock": "7:15 AM",
+     "processed": 71,
+     "delivered": 82
+    },
+    {
+     "time": 1200,
+     "clock": "7:20 AM",
+     "processed": 110,
+     "delivered": 123
+    },
+    {
+     "time": 1500,
+     "clock": "7:25 AM",
+     "processed": 167,
+     "delivered": 205
+    },
+    {
+     "time": 1800,
+     "clock": "7:30 AM",
+     "processed": 209,
+     "delivered": 246
+    },
+    {
+     "time": 2100,
+     "clock": "7:35 AM",
+     "processed": 266,
+     "delivered": 287
+    },
+    {
+     "time": 2400,
+     "clock": "7:40 AM",
+     "processed": 328,
+     "delivered": 328
+    },
+    {
+     "time": 2700,
+     "clock": "7:45 AM",
+     "processed": 369,
+     "delivered": 369
+    },
+    {
+     "time": 3000,
+     "clock": "7:50 AM",
+     "processed": 420,
+     "delivered": 451
+    },
+    {
+     "time": 3300,
+     "clock": "7:55 AM",
+     "processed": 462,
+     "delivered": 492
+    },
+    {
+     "time": 3600,
+     "clock": "8:00 AM",
+     "processed": 520,
+     "delivered": 533
+    },
+    {
+     "time": 3900,
+     "clock": "8:05 AM",
+     "processed": 574,
+     "delivered": 574
+    },
+    {
+     "time": 4200,
+     "clock": "8:10 AM",
+     "processed": 615,
+     "delivered": 615
+    },
+    {
+     "time": 4500,
+     "clock": "8:15 AM",
+     "processed": 673,
+     "delivered": 697
+    },
+    {
+     "time": 4800,
+     "clock": "8:20 AM",
+     "processed": 715,
+     "delivered": 738
+    },
+    {
+     "time": 5100,
+     "clock": "8:25 AM",
+     "processed": 772,
+     "delivered": 779
+    },
+    {
+     "time": 5400,
+     "clock": "8:30 AM",
+     "processed": 820,
+     "delivered": 820
+    },
+    {
+     "time": 5700,
+     "clock": "8:35 AM",
+     "processed": 861,
+     "delivered": 902
+    },
+    {
+     "time": 6000,
+     "clock": "8:40 AM",
+     "processed": 926,
+     "delivered": 943
+    },
+    {
+     "time": 6300,
+     "clock": "8:45 AM",
+     "processed": 967,
+     "delivered": 984
+    },
+    {
+     "time": 6600,
+     "clock": "8:50 AM",
+     "processed": 1031,
+     "delivered": 1049
+    },
+    {
+     "time": 6900,
+     "clock": "8:55 AM",
+     "processed": 1090,
+     "delivered": 1090
+    },
+    {
+     "time": 7200,
+     "clock": "9:00 AM",
+     "processed": 1155,
+     "delivered": 1207
+    },
+    {
+     "time": 7500,
+     "clock": "9:05 AM",
+     "processed": 1230,
+     "delivered": 1272
+    },
+    {
+     "time": 7800,
+     "clock": "9:10 AM",
+     "processed": 1305,
+     "delivered": 1313
+    },
+    {
+     "time": 8100,
+     "clock": "9:15 AM",
+     "processed": 1378,
+     "delivered": 1378
+    },
+    {
+     "time": 8400,
+     "clock": "9:20 AM",
+     "processed": 1431,
+     "delivered": 1460
+    },
+    {
+     "time": 8700,
+     "clock": "9:25 AM",
+     "processed": 1495,
+     "delivered": 1525
+    },
+    {
+     "time": 9000,
+     "clock": "9:30 AM",
+     "processed": 1561,
+     "delivered": 1566
+    },
+    {
+     "time": 9300,
+     "clock": "9:35 AM",
+     "processed": 1626,
+     "delivered": 1630
+    },
+    {
+     "time": 9600,
+     "clock": "9:40 AM",
+     "processed": 1677,
+     "delivered": 1712
+    },
+    {
+     "time": 9900,
+     "clock": "9:45 AM",
+     "processed": 1741,
+     "delivered": 1777
+    },
+    {
+     "time": 10200,
+     "clock": "9:50 AM",
+     "processed": 1808,
+     "delivered": 1818
+    },
+    {
+     "time": 10500,
+     "clock": "9:55 AM",
+     "processed": 1870,
+     "delivered": 1883
+    },
+    {
+     "time": 10800,
+     "clock": "10:00 AM",
+     "processed": 1934,
+     "delivered": 1960
+    },
+    {
+     "time": 11100,
+     "clock": "10:05 AM",
+     "processed": 2009,
+     "delivered": 2025
+    },
+    {
+     "time": 11400,
+     "clock": "10:10 AM",
+     "processed": 2084,
+     "delivered": 2142
+    },
+    {
+     "time": 11700,
+     "clock": "10:15 AM",
+     "processed": 2159,
+     "delivered": 2207
+    },
+    {
+     "time": 12000,
+     "clock": "10:20 AM",
+     "processed": 2233,
+     "delivered": 2284
+    },
+    {
+     "time": 12300,
+     "clock": "10:25 AM",
+     "processed": 2308,
+     "delivered": 2349
+    },
+    {
+     "time": 12600,
+     "clock": "10:30 AM",
+     "processed": 2383,
+     "delivered": 2390
+    },
+    {
+     "time": 12900,
+     "clock": "10:35 AM",
+     "processed": 2458,
+     "delivered": 2490
+    },
+    {
+     "time": 13200,
+     "clock": "10:40 AM",
+     "processed": 2531,
+     "delivered": 2531
+    },
+    {
+     "time": 13500,
+     "clock": "10:45 AM",
+     "processed": 2603,
+     "delivered": 2649
+    },
+    {
+     "time": 13800,
+     "clock": "10:50 AM",
+     "processed": 2678,
+     "delivered": 2714
+    },
+    {
+     "time": 14100,
+     "clock": "10:55 AM",
+     "processed": 2753,
+     "delivered": 2790
+    },
+    {
+     "time": 14400,
+     "clock": "11:00 AM",
+     "processed": 2828,
+     "delivered": 2896
+    }
+   ],
+   "log": "Shift log, Ridgeway Quarry, Thursday 2026-10-01\n7:00 AM shift start\n9:00 AM note: Community meeting set for 6 PM at the township hall about dust and blasting"
+  },
+  {
+   "date": "2026-10-02",
+   "weekday": "Friday",
+   "target": 2900,
+   "processed": 2181,
+   "pctOfTarget": 75,
+   "delivered": 2215,
+   "wasteT": 450,
+   "withoutIncidents": 2828,
+   "downPctInModel": 23,
+   "vsTypicalPct": -23,
+   "weather": [
+    {
+     "hour": "7 AM",
+     "tempF": 60,
+     "rainMmHr": 0,
+     "windMph": 14,
+     "wind": "SW",
+     "sky": "Sunny"
+    },
+    {
+     "hour": "8 AM",
+     "tempF": 64,
+     "rainMmHr": 0,
+     "windMph": 14,
+     "wind": "SW",
+     "sky": "Sunny"
+    },
+    {
+     "hour": "9 AM",
+     "tempF": 68,
+     "rainMmHr": 0,
+     "windMph": 14,
+     "wind": "SW",
+     "sky": "Breezy"
+    },
+    {
+     "hour": "10 AM",
+     "tempF": 71,
+     "rainMmHr": 0,
+     "windMph": 14,
+     "wind": "SW",
+     "sky": "Breezy"
+    }
+   ],
+   "incidents": [
+    {
+     "kind": "protest-roadblock",
+     "road": "crusher-approach",
+     "roadLabel": "Crusher approach",
+     "where": "Crusher approach, at the plant gate",
+     "start": "7:35 AM",
+     "end": "8:10 AM",
+     "minutes": 35,
+     "reason": "Opposition to the proposed quarry expansion",
+     "group": "Expansion opponents’ campaign group",
+     "headcount": 40,
+     "trigger": "County board hearing on the expansion permit that evening",
+     "resolution": "Moved to the public road shoulder by agreement with the site manager",
+     "weather": {
+      "hour": "7 AM",
+      "tempF": 60,
+      "rainMmHr": 0,
+      "windMph": 14,
+      "wind": "SW",
+      "sky": "Sunny"
+     },
+     "roadWetnessPct": 0,
+     "trucksBlocked": [],
+     "trucksReassigned": [],
+     "crusherRateBeforeTph": 532,
+     "crusherRateDuringTph": 247,
+     "tonnesLostInModel": 401
+    },
+    {
+     "kind": "protest-roadblock",
+     "road": "west-access",
+     "roadLabel": "West face access",
+     "where": "West face access, near the west property line",
+     "start": "9:45 AM",
+     "end": "10:40 AM",
+     "minutes": 55,
+     "reason": "Opposition to the proposed quarry expansion",
+     "group": "Expansion opponents’ campaign group (a smaller group)",
+     "headcount": 12,
+     "trigger": "Same campaign, before the evening permit hearing",
+     "resolution": "Left after reading a statement to local press",
+     "weather": {
+      "hour": "9 AM",
+      "tempF": 68,
+      "rainMmHr": 0,
+      "windMph": 14,
+      "wind": "SW",
+      "sky": "Breezy"
+     },
+     "roadWetnessPct": 0,
+     "trucksBlocked": [
+      {
+       "id": "T-05",
+       "firstBlocked": "9:45 AM",
+       "minutes": 54,
+       "payloadT": 24,
+       "material": "ore",
+       "where": "West face"
+      },
+      {
+       "id": "T-04",
+       "firstBlocked": "9:45 AM",
+       "minutes": 54,
+       "payloadT": 0,
+       "material": "empty",
+       "where": "Ready line & service bay"
+      }
+     ],
+     "trucksReassigned": [],
+     "crusherRateBeforeTph": 640,
+     "crusherRateDuringTph": 613,
+     "tonnesLostInModel": 253
+    }
+   ],
+   "decisions": "7:35 AM Protest sit-in blocks Crusher approach · 8:10 AM Protest cleared: Crusher approach reopened · 9:45 AM Protest sit-in blocks West face access · 10:40 AM Protest cleared: West face access reopened",
+   "notes": [
+    "7:50 AM Plant gate blocked; trucks sent round the ring road to reach the crusher",
+    "10:45 AM West access clear; west face loading again"
+   ],
+   "events": [
+    {
+     "clock": "7:00 AM",
+     "kind": "operation",
+     "title": "Shift started",
+     "detail": "Target 2,900 t processed by 11:00 AM. 5 trucks. Scheduled: T-04 service at 9:00 AM. All values are simulated."
+    },
+    {
+     "clock": "7:11 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:22 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:34 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:35 AM",
+     "kind": "intervention",
+     "title": "Protest sit-in blocks Crusher approach",
+     "detail": "Crusher approach: open → closed · Protest sit-in: none → Crusher approach"
+    },
+    {
+     "clock": "7:44 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "3 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "7:50 AM",
+     "kind": "note",
+     "title": "Superintendent note",
+     "detail": "Plant gate blocked; trucks sent round the ring road to reach the crusher"
+    },
+    {
+     "clock": "7:54 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "3 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:04 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "3 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:10 AM",
+     "kind": "intervention",
+     "title": "Protest cleared: Crusher approach reopened",
+     "detail": "Crusher approach: closed → open · Protest sit-in: Crusher approach → none"
+    },
+    {
+     "clock": "8:21 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:33 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:42 AM",
+     "kind": "operation",
+     "title": "25% of target processed",
+     "detail": "725 of 2,900 t have left the crusher; 738 t have been delivered to it."
+    },
+    {
+     "clock": "8:46 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "8:58 AM",
+     "kind": "operation",
+     "title": "Queue at the narrow cut",
+     "detail": "2 trucks are waiting for the single-lane cut to clear."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "operation",
+     "title": "T-04 due for service",
+     "detail": "Scheduled 45 min service at the ready line. It is heading there now."
+    },
+    {
+     "clock": "9:00 AM",
+     "kind": "operation",
+     "title": "T-04 in service",
+     "detail": "Out of production for 45 min (scheduled), in a service bay."
+    },
+    {
+     "clock": "9:45 AM",
+     "kind": "intervention",
+     "title": "Protest sit-in blocks West face access",
+     "detail": "West face access: open → closed · Protest sit-in: none → West face access"
+    },
+    {
+     "clock": "9:45 AM",
+     "kind": "operation",
+     "title": "No open route",
+     "detail": "T-05 is loaded at West face but has no open road to the crusher. It waits in the loading bay."
+    },
+    {
+     "clock": "9:45 AM",
+     "kind": "operation",
+     "title": "T-04 back from service",
+     "detail": "45 min of scheduled service at the ready line, plus the drive there."
+    },
+    {
+     "clock": "9:55 AM",
+     "kind": "operation",
+     "title": "50% of target processed",
+     "detail": "1,450 of 2,900 t have left the crusher; 1,475 t have been delivered to it."
+    },
+    {
+     "clock": "10:40 AM",
+     "kind": "intervention",
+     "title": "Protest cleared: West face access reopened",
+     "detail": "West face access: closed → open · Protest sit-in: West face access → none"
+    },
+    {
+     "clock": "10:45 AM",
+     "kind": "note",
+     "title": "Superintendent note",
+     "detail": "West access clear; west face loading again"
+    },
+    {
+     "clock": "10:59 AM",
+     "kind": "operation",
+     "title": "75% of target processed",
+     "detail": "2,175 of 2,900 t have left the crusher; 2,215 t have been delivered to it."
+    },
+    {
+     "clock": "11:00 AM",
+     "kind": "operation",
+     "title": "Shift ended before the target",
+     "detail": "2,181 of 2,900 t processed (75%). 34 t remained in the crusher buffer."
+    }
+   ],
+   "series": [
+    {
+     "time": 0,
+     "clock": "7:00 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 300,
+     "clock": "7:05 AM",
+     "processed": 0,
+     "delivered": 0
+    },
+    {
+     "time": 600,
+     "clock": "7:10 AM",
+     "processed": 13,
+     "delivered": 41
+    },
+    {
+     "time": 900,
+     "clock": "7:15 AM",
+     "processed": 71,
+     "delivered": 82
+    },
+    {
+     "time": 1200,
+     "clock": "7:20 AM",
+     "processed": 110,
+     "delivered": 123
+    },
+    {
+     "time": 1500,
+     "clock": "7:25 AM",
+     "processed": 167,
+     "delivered": 205
+    },
+    {
+     "time": 1800,
+     "clock": "7:30 AM",
+     "processed": 209,
+     "delivered": 246
+    },
+    {
+     "time": 2100,
+     "clock": "7:35 AM",
+     "processed": 266,
+     "delivered": 287
+    },
+    {
+     "time": 2400,
+     "clock": "7:40 AM",
+     "processed": 287,
+     "delivered": 287
+    },
+    {
+     "time": 2700,
+     "clock": "7:45 AM",
+     "processed": 328,
+     "delivered": 328
+    },
+    {
+     "time": 3000,
+     "clock": "7:50 AM",
+     "processed": 328,
+     "delivered": 328
+    },
+    {
+     "time": 3300,
+     "clock": "7:55 AM",
+     "processed": 347,
+     "delivered": 369
+    },
+    {
+     "time": 3600,
+     "clock": "8:00 AM",
+     "processed": 369,
+     "delivered": 369
+    },
+    {
+     "time": 3900,
+     "clock": "8:05 AM",
+     "processed": 369,
+     "delivered": 369
+    },
+    {
+     "time": 4200,
+     "clock": "8:10 AM",
+     "processed": 410,
+     "delivered": 410
+    },
+    {
+     "time": 4500,
+     "clock": "8:15 AM",
+     "processed": 451,
+     "delivered": 451
+    },
+    {
+     "time": 4800,
+     "clock": "8:20 AM",
+     "processed": 492,
+     "delivered": 492
+    },
+    {
+     "time": 5100,
+     "clock": "8:25 AM",
+     "processed": 551,
+     "delivered": 574
+    },
+    {
+     "time": 5400,
+     "clock": "8:30 AM",
+     "processed": 593,
+     "delivered": 615
+    },
+    {
+     "time": 5700,
+     "clock": "8:35 AM",
+     "processed": 656,
+     "delivered": 656
+    },
+    {
+     "time": 6000,
+     "clock": "8:40 AM",
+     "processed": 697,
+     "delivered": 697
+    },
+    {
+     "time": 6300,
+     "clock": "8:45 AM",
+     "processed": 748,
+     "delivered": 779
+    },
+    {
+     "time": 6600,
+     "clock": "8:50 AM",
+     "processed": 807,
+     "delivered": 820
+    },
+    {
+     "time": 6900,
+     "clock": "8:55 AM",
+     "processed": 849,
+     "delivered": 861
+    },
+    {
+     "time": 7200,
+     "clock": "9:00 AM",
+     "processed": 902,
+     "delivered": 902
+    },
+    {
+     "time": 7500,
+     "clock": "9:05 AM",
+     "processed": 943,
+     "delivered": 943
+    },
+    {
+     "time": 7800,
+     "clock": "9:10 AM",
+     "processed": 1004,
+     "delivered": 1025
+    },
+    {
+     "time": 8100,
+     "clock": "9:15 AM",
+     "processed": 1033,
+     "delivered": 1066
+    },
+    {
+     "time": 8400,
+     "clock": "9:20 AM",
+     "processed": 1107,
+     "delivered": 1107
+    },
+    {
+     "time": 8700,
+     "clock": "9:25 AM",
+     "processed": 1148,
+     "delivered": 1148
+    },
+    {
+     "time": 9000,
+     "clock": "9:30 AM",
+     "processed": 1204,
+     "delivered": 1230
+    },
+    {
+     "time": 9300,
+     "clock": "9:35 AM",
+     "processed": 1233,
+     "delivered": 1271
+    },
+    {
+     "time": 9600,
+     "clock": "9:40 AM",
+     "processed": 1308,
+     "delivered": 1312
+    },
+    {
+     "time": 9900,
+     "clock": "9:45 AM",
+     "processed": 1353,
+     "delivered": 1353
+    },
+    {
+     "time": 10200,
+     "clock": "9:50 AM",
+     "processed": 1405,
+     "delivered": 1435
+    },
+    {
+     "time": 10500,
+     "clock": "9:55 AM",
+     "processed": 1445,
+     "delivered": 1476
+    },
+    {
+     "time": 10800,
+     "clock": "10:00 AM",
+     "processed": 1515,
+     "delivered": 1517
+    },
+    {
+     "time": 11100,
+     "clock": "10:05 AM",
+     "processed": 1556,
+     "delivered": 1558
+    },
+    {
+     "time": 11400,
+     "clock": "10:10 AM",
+     "processed": 1599,
+     "delivered": 1599
+    },
+    {
+     "time": 11700,
+     "clock": "10:15 AM",
+     "processed": 1661,
+     "delivered": 1680
+    },
+    {
+     "time": 12000,
+     "clock": "10:20 AM",
+     "processed": 1701,
+     "delivered": 1721
+    },
+    {
+     "time": 12300,
+     "clock": "10:25 AM",
+     "processed": 1762,
+     "delivered": 1762
+    },
+    {
+     "time": 12600,
+     "clock": "10:30 AM",
+     "processed": 1807,
+     "delivered": 1844
+    },
+    {
+     "time": 12900,
+     "clock": "10:35 AM",
+     "processed": 1847,
+     "delivered": 1885
+    },
+    {
+     "time": 13200,
+     "clock": "10:40 AM",
+     "processed": 1915,
+     "delivered": 1926
+    },
+    {
+     "time": 13500,
+     "clock": "10:45 AM",
+     "processed": 1974,
+     "delivered": 1991
+    },
+    {
+     "time": 13800,
+     "clock": "10:50 AM",
+     "processed": 2031,
+     "delivered": 2109
+    },
+    {
+     "time": 14100,
+     "clock": "10:55 AM",
+     "processed": 2106,
+     "delivered": 2150
+    },
+    {
+     "time": 14400,
+     "clock": "11:00 AM",
+     "processed": 2181,
+     "delivered": 2215
+    }
+   ],
+   "log": "Shift log, Ridgeway Quarry, Friday 2026-10-02\n7:00 AM shift start\n7:35 AM protesters blocking crusher approach\n8:10 AM protest cleared on crusher approach\n9:45 AM protesters blocking west face access\n10:40 AM protest cleared on west face access\n7:50 AM note: Plant gate blocked; trucks sent round the ring road to reach the crusher\n10:45 AM note: West access clear; west face loading again"
+  }
+ ]
+}

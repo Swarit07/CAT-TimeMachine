@@ -6,6 +6,9 @@ import type { SceneStats, ViewName } from '../scene/World';
 import { decisionsLine, exampleHistory, handoffText, recall } from './episodes';
 import { EXAMPLE_LOG, EXAMPLE_PROTEST_LOG, logTitle, parseShiftLog, reconstructShift } from './shiftlog';
 import { interpret, STARTERS } from './assistant';
+import { incidentRows } from './sitedb';
+import type { SiteDb } from './sitedb';
+import siteHistory from '../data/siteHistory.json';
 import type { FocusTarget, Step } from './assistant';
 import { duration, requiresRestart, simClock, validateConfig } from './model';
 import type { SimConfig } from './model';
@@ -25,6 +28,7 @@ import { Timeline } from './ui/Timeline';
 import './simulation.css';
 
 type Tab = 'conditions' | 'machines' | 'memory';
+const SITE_DB = siteHistory as unknown as SiteDb;
 interface Prefs { labels: boolean; economy: boolean; welcomed: boolean; guide: boolean; hint: boolean }
 const PREFS_KEY = 'cat-track:prefs:v1';
 const defaultPrefs: Prefs = { labels: true, economy: false, welcomed: false, guide: true, hint: true };
@@ -252,17 +256,40 @@ export default function SimulationApp() {
       }
     }
   }, [focusOn, requestView]);
+  /** Hand a day's data points to another tool: a JSON file, CSV on the clipboard, or a replay of the whole shift. */
+  const dayActions = useCallback((day: SiteDb['days'][number]) => {
+    const file = (name: string, text: string, type: string) => {
+      const url = URL.createObjectURL(new Blob([text], { type }));
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const actions: ChatMessage['actions'] = [];
+    if (day.incidents.length) {
+      actions.push({ label: 'Download data points (JSON)', tone: 'primary', run: () => { file(`cat-track-${day.date}-roadblocks.json`, JSON.stringify({ disclosure: SITE_DB.disclosure, date: day.date, weekday: day.weekday, processed: day.processed, target: day.target, downPctInModel: day.downPctInModel, withoutIncidents: day.withoutIncidents, incidents: day.incidents }, null, 2), 'application/json'); notify('Roadblock data points downloaded as JSON.', 'success'); } });
+      actions.push({ label: 'Download CSV', run: () => { file(`cat-track-${day.date}-roadblocks.csv`, incidentRows(day), 'text/csv'); notify('Roadblock rows downloaded as CSV.', 'success'); } });
+    }
+    actions.push({ label: `Replay ${day.weekday}`, run: () => {
+      const { run } = reconstruct(day.log, true);
+      say({ role: 'assistant', text: `Replaying ${day.weekday} from the site database. It’s in memory now too, so recall can use it.${day.incidents.length ? ` Rewind to ${day.incidents[0].start} to watch the sit-in.` : ''}`, suggestions: day.incidents.length ? [`Rewind to ${day.incidents[0].start.replace(' AM', '')}`, 'Back to live'] : ['Back to live'] });
+      setTimeout(() => chatRef.current.sim.openMemory(run.id), 450);
+    } });
+    return actions;
+  }, [notify, reconstruct, say]);
+
   const sendChat = useCallback((text: string) => {
     say({ role: 'user', text });
     setThinking(true);
     setTimeout(() => {
       const c = chatRef.current;
-      const reply = interpret(text, { live: c.live, viewing: c.frame, mode: c.mode, stored: c.sim.stored, linkedId: c.sim.linkedId, edge: c.edge });
+      const reply = interpret(text, { live: c.live, viewing: c.frame, mode: c.mode, stored: c.sim.stored, linkedId: c.sim.linkedId, edge: c.edge, db: SITE_DB });
       setThinking(false);
-      say({ role: 'assistant', text: reply.text, suggestions: reply.suggestions });
+      const day = reply.data?.kind === 'day' ? SITE_DB.days.find((d) => d.date === reply.data!.date) : undefined;
+      say({ role: 'assistant', text: reply.text, suggestions: reply.suggestions, actions: day ? dayActions(day) : undefined });
       runSteps(reply.steps);
     }, 280);
-  }, [say, runSteps]);
+  }, [say, runSteps, dayActions]);
 
   /** A shift log, from a file or a sample: say what each line became, then replay it as a memory or run it live. */
   const readLog = useCallback((text: string, source: string) => {

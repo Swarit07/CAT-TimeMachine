@@ -7,7 +7,8 @@ Each version is a git tag on `quarry-job`. To go back to one: `git checkout <tag
 | v0 | `prototype-v1` | (earlier) | The original prototype, still at `?view=prototype`. |
 | v0.5 | `simulator-v1` | (earlier) | First second-by-second simulator. |
 | v1 | `v1-working` | `77c941a` | The working build before the assistant: 3D site, exact replay, memory and recall of similar shifts, compare, shift handoff, demo path, Littlebird notes import, presentation mode. |
-| v2 | `v2-assistant` | (this commit, after review) | The site assistant (below). |
+| v2 | `v2-assistant` | see tag | The site assistant (below). |
+| v3 | `v3-site-db-mcp` | see tag | Site database of the past week, history questions in chat, data export, and the MCP server (below). |
 
 ## v2: site assistant
 
@@ -42,3 +43,35 @@ Each version is a git tag on `quarry-job`. To go back to one: `git checkout <tag
   - The shift-log reader understands "protesters blocking <road>" and "protest cleared on <road>".
 - `src/scene/Terrain.tsx`, `Crowd`: the sit-in in 3D. `src/scene/World.tsx`: camera framing for a named place or road.
 - **Tests:** 69 (4 new in `assistant.test.ts`), covering protest apply, clear, and replay; closure re-routing; zoom; status; recall; and guards while viewing history.
+
+## v3: site database and MCP connector
+
+**Site database.** `src/data/siteHistory.json` holds the past week (Mon Sep 28 to Fri Oct 2, 2026), simulated:
+- Each day is rebuilt by the engine from its shift log.
+- Monday has a protest sit-in on North pit access, 8:05 to 9:20.
+- Friday has two: Crusher approach 7:35 to 8:10, and West face access 9:45 to 10:40.
+- Wednesday has rain and a soft spot.
+
+For each roadblock it stores:
+- location, start, end and duration;
+- weather at the time (temperature, sky, rain, wind) and road wetness;
+- the reason for the protest, the group, headcount, trigger and how it ended;
+- trucks held, with their loads;
+- trucks reassigned to the other face;
+- crusher rate before and during;
+- tonnes lost in the model, measured against the same day re-simulated without that roadblock.
+
+**Chat.** It answers from the database and never acts on these questions:
+- "Why was production down on Monday?"
+- "Was there a roadblock today?" This checks the live run against a typical day's pace.
+- "Which days had roadblocks this week?"
+- "What happened 10/2?"
+
+Day answers come with buttons:
+- **Download data points (JSON)**
+- **Download CSV**
+- **Replay <day>**, which rebuilds the day into memory so you can rewind to the sit-in.
+
+**MCP server.** `mcp/server.ts` has six tools and two resources; see `mcp/README.md`. It speaks JSON-RPC over stdio with no dependencies, and is tested by spawning it in `sitedb.test.ts`.
+
+**Tests:** 73.

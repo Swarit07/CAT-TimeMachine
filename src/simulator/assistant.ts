@@ -5,6 +5,8 @@ import type { Routing, SimConfig, SimState, SimTruck } from './model.ts';
 import { findRoute, loaderIds, nodes, segmentById, segments } from './site.ts';
 import type { NodeId, SegmentId } from './site.ts';
 import type { StoredRun } from './storage.ts';
+import { dayIn, explainDay, typicalAt, weekText } from './sitedb.ts';
+import type { SiteDb } from './sitedb.ts';
 
 /**
  * The site assistant: plain-language requests become the same recorded decisions the manual panels make, and
@@ -28,7 +30,7 @@ export type Step =
   | { kind: 'save' } | { kind: 'handoff' } | { kind: 'examples' }
   | { kind: 'manual'; tab: ManualTab };
 
-export interface Reply { text: string; steps: Step[]; suggestions?: string[] }
+export interface Reply { text: string; steps: Step[]; suggestions?: string[]; data?: { kind: 'day'; date: string } }
 export interface Context {
   /** The live edge of the current run. */
   live: SimState;
@@ -39,9 +41,36 @@ export interface Context {
   linkedId: string | null;
   /** Last recorded second of what is being viewed: the live edge, or the end of the memory being replayed. */
   edge?: number;
+  /** The site database: the past week of shifts. */
+  db?: SiteDb;
+}
+
+/** Roadblocks in the live run so far, paired with when they cleared. */
+function todayBlocks(state: SimState) {
+  const out: { road: string; protest: boolean; from: number; to: number | null }[] = [];
+  for (const e of state.events) {
+    const shut = e.title.match(/^(?:Protest sit-in blocks|Road closed:) (.+)$/), open = e.title.match(/^(?:Protest cleared: (.+) reopened|Road reopened: (.+))$/);
+    if (shut) for (const road of shut[1].split(', ')) out.push({ road, protest: e.title.startsWith('Protest'), from: e.time, to: null });
+    if (open) for (const road of (open[1] ?? open[2]).split(', ')) { const b = [...out].reverse().find((x) => x.road === road && x.to === null); if (b) b.to = e.time; }
+  }
+  return out;
+}
+
+function todayText(ctx: Context, db: SiteDb) {
+  const s = ctx.live, m = metrics(s), clock = simClock(s.time, s.config);
+  const usual = typicalAt(db, s.time);
+  const pace = usual > 0 ? Math.round((m.processed / usual - 1) * 100) : 0;
+  const blocks = todayBlocks(s);
+  const head = `Today so far (${clock}): ${tonnes(m.processed)} processed; a typical day this week had ${tonnes(usual)} by now (${pace >= 0 ? '+' : ''}${pace}%).`;
+  if (!blocks.length) return `${head} No roadblocks today.${pace < -10 ? ' The gap is from other causes: check weather, the narrow cut, and service in Manual → Machines.' : ''}`;
+  const held = s.trucks.filter((t) => t.wait === 'no-route');
+  const lines = blocks.map((b) => `• ${b.protest ? 'Protest sit-in' : 'Closure'} on ${b.road}: ${simClock(b.from, s.config)} to ${b.to === null ? 'now (still blocked)' : simClock(b.to, s.config)}, ${Math.round(((b.to ?? s.time) - b.from) / 60)} min`);
+  const rain = s.config.rain[Math.min(s.config.rain.length - 1, Math.floor(s.time / 3600))];
+  return `${head} Yes, ${blocks.length === 1 ? 'there was a roadblock' : `there were ${blocks.length} roadblocks`}:\n${lines.join('\n')}\n• Trucks held now: ${held.length ? held.map((t) => `${t.id} (${t.payload ? `${Math.round(t.payload)} t of ${t.material}` : 'empty'})`).join(', ') : 'none'}\n• Weather now: ${rain ? `rain ${rain} mm/hr` : 'dry'} (temperature isn’t modeled in the live run)\n${pace < 0 ? `Production is ${-pace}% behind a typical day, and the roadblock is the change from a normal shift.` : 'Production is keeping pace so far.'} (Simulated.)`;
 }
 
 export const STARTERS = [
+  'Why was production down on Monday?',
   'Protesters are blocking the north pit access',
   'Close the narrow cut',
   'Zoom into the crusher',
@@ -276,6 +305,26 @@ export function interpret(input: string, ctx: Context): Reply {
   if (noteMatch) {
     if (ctx.mode === 'history') return { text: 'Return to the live edge to pin a note to the shift.', steps: [{ kind: 'live' }] };
     return { text: `Pinned your note at ${simClock(ctx.viewing.time, ctx.viewing.config)}: “${noteMatch[1].slice(0, 400)}”`, steps: [{ kind: 'note', text: noteMatch[1] }] };
+  }
+
+  // Questions about past shifts and today are answered from the site database and the live run, never acted on.
+  if (ctx.db) {
+    const db = ctx.db;
+    const asking = /^(was|were|why|what|when|did|how|which|tell|give|show|list|any|export|download|summar|explain|pull|get)\b/.test(low) || /\?\s*$/.test(text);
+    const day = dayIn(low, db);
+    if (day && (asking || /data|details|export|report/.test(low))) {
+      return { text: explainDay(day, db), steps: [], data: { kind: 'day', date: day.date }, suggestions: ['Which days had roadblocks this week?', 'Was there a roadblock today?'] };
+    }
+    if (asking && /\btoday\b/.test(low) && /road ?block|protest|sit-?in|block|clos|production|down|slow|behind/.test(low)) return { text: todayText(ctx, db), steps: [], suggestions: ['Why was production down on Monday?', 'How are we doing?'] };
+    if (asking && /this week|last week|past week|the week|database|which days|what days|all days|history of the site/.test(low)) {
+      const worst = [...db.days].sort((a, b) => a.processed - b.processed)[0];
+      return { text: `The past week in the site database (simulated):\n${weekText(db)}\nLowest day: ${worst.weekday}. Ask “why was production down on ${worst.weekday}?” for the data points.`, steps: [], suggestions: [`Why was production down on ${worst.weekday}?`, 'Why was production down on Friday?'] };
+    }
+    if (asking && /production (was |is )?(down|low)|why .*(down|low|short|behind)|roadblock/.test(low)) {
+      if (todayBlocks(ctx.live).length) return { text: todayText(ctx, db), steps: [], suggestions: ['Why was production down on Monday?'] };
+      const worst = [...db.days].sort((a, b) => a.processed - b.processed)[0];
+      return { text: `No roadblock in today’s run. Across the past week, the lowest day was ${worst.weekday}.\n${explainDay(worst, db)}`, steps: [], data: { kind: 'day', date: worst.date }, suggestions: ['Which days had roadblocks this week?'] };
+    }
   }
 
   const wantsChange = /protest|sit-?in|demonstrat|blockade|clos|shut|block|re-?open|grad(e|er|ing)|rout|avoid|rain|storm|weather|dry|sunny|service/.test(low);
