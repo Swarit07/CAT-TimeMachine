@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, BookmarkPlus, Check, Copy, History, Info, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
 import { metrics } from '../engine';
-import { duration, simClock } from '../model';
+import { duration, rainTotal, routingLabels, simClock } from '../model';
 import type { SimConfig, SimState } from '../model';
 import { stateAt } from '../recording';
 import { MAX_RUNS } from '../storage';
@@ -12,10 +12,10 @@ import { fmt, signed, Sparkline } from './primitives';
 /** Plain, inspectable similarity rules. No learned model, score, or prediction. */
 export function conditionMatches(a: SimConfig, b: SimConfig) {
   return {
-    fleet: Math.abs(a.fleetSize - b.fleetSize) <= 1,
+    fleet: Math.abs(a.trucks.length - b.trucks.length) <= 1,
     cut: a.roads['narrow-cut'].open === b.roads['narrow-cut'].open,
     routing: a.routing === b.routing,
-    rain: Math.abs(a.rainfall - b.rainfall) <= 5,
+    rain: Math.abs(rainTotal(a.rain) - rainTotal(b.rain)) <= 5,
   };
 }
 
@@ -139,7 +139,7 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
     {stored.length === 0 && <div className="empty">
       <History size={28} strokeWidth={1.5} />
       <strong>Your first memory starts here</strong>
-      <p>Run the standard shift and save it. Then close the narrow cut or add rain, save again, and compare what happened.</p>
+      <p>Run the standard shift and save it. Then try the morning storm or a different routing rule, save again, and compare what happened.</p>
     </div>}
 
     <ul className="runs">
@@ -155,12 +155,12 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
             <small>{new Date(run.savedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · +{duration(s.duration)}{run.id === linkedId ? ' · live run' : ''} · simulated</small>
           </div>
           <p className={`outcome ${s.status}`}>{outcomeLabel(s, config)}</p>
-          {closest === run.id && <p className="similar" title="Compared by fleet size (±1 truck), narrow cut open or closed, routing rule, and rainfall (±5 mm/hr), using the settings in effect at the end of each run. A settings match, not a prediction."><Sparkles size={13} />Closest settings to your live run</p>}
+          {closest === run.id && <p className="similar" title="Compared by fleet size (±1 truck), narrow cut open or closed, routing rule, and total rain over the shift (±5 mm), using the settings in effect at the end of each run. A settings match, not a prediction."><Sparkles size={13} />Closest settings to your live run</p>}
           <div className="tags">
-            <span className={match.fleet ? 'tag match' : 'tag'}>{config.fleetSize} trucks</span>
+            <span className={match.fleet ? 'tag match' : 'tag'}>{config.trucks.length} trucks</span>
             <span className={match.cut ? 'tag match' : 'tag'}>Cut {config.roads['narrow-cut'].open ? 'open' : 'closed'}</span>
-            <span className={match.routing ? 'tag match' : 'tag'}>{config.routing === 'avoid-cut' ? 'Avoiding cut' : 'Fastest route'}</span>
-            <span className={match.rain ? 'tag match' : 'tag'}>{config.rainfall ? `Rain ${config.rainfall} mm/hr` : 'Dry'}</span>
+            <span className={match.routing ? 'tag match' : 'tag'}>{routingLabels[config.routing]}</span>
+            <span className={match.rain ? 'tag match' : 'tag'}>{rainTotal(config.rain) ? `Rain ${Number(rainTotal(config.rain).toFixed(1))} mm` : 'Dry'}</span>
             {s.interventions > 0 && <span className="tag">{s.interventions} intervention{s.interventions > 1 ? 's' : ''}</span>}
           </div>
           <div className="run-stats">
@@ -180,14 +180,20 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
       })}
     </ul>
 
-    {legacy.length > 0 && <section className="legacy">
-      <div className="group-title"><span>Earlier single-loop memories</span><span className="count">{legacy.length}</span></div>
-      <p className="fineprint">Saved with the previous simulator (tag <code>simulator-v1</code>), which modeled one haul loop with no crusher or job target. Their data is kept unchanged; they can’t be replayed or compared with quarry runs here.</p>
-      <ul className="runs">{legacy.map((run) => <li key={run.id} className="run legacy-run">
-        <div className="run-top"><h3><span>{run.name}</span></h3><small>{new Date(run.savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · +{duration(run.duration)} · {fmt(run.delivered)} t delivered · {run.notes} notes</small></div>
-        <div className="run-actions"><button className="icon-btn danger" aria-label={`Delete ${run.name}`} onClick={() => onRemoveLegacy(run)}><Trash2 size={14} /></button></div>
-      </li>)}</ul>
-    </section>}
+    {(['quarry-v1', 'loop'] as const).map((origin) => {
+      const runs = legacy.filter((r) => r.origin === origin);
+      if (!runs.length) return null;
+      return <section className="legacy" key={origin}>
+        <div className="group-title"><span>{origin === 'loop' ? 'Earlier single-loop memories' : 'First quarry model memories'}</span><span className="count">{runs.length}</span></div>
+        <p className="fineprint">{origin === 'loop'
+          ? <>Saved with the previous simulator (tag <code>simulator-v1</code>), which modeled one haul loop with no crusher or job target.</>
+          : <>Saved with the first quarry model (checkpoint 1): flat roads, one payload size, and continuous loading. This model adds grades, truck models, bucket passes, and road-by-road weather, so replaying them would not reproduce what was saved.</>} Their data is kept unchanged; they can’t be replayed or compared here.</p>
+        <ul className="runs">{runs.map((run) => <li key={run.id} className="run legacy-run">
+          <div className="run-top"><h3><span>{run.name}</span></h3><small>{new Date(run.savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · +{duration(run.duration)} · {run.processed !== undefined && run.target ? `${fmt(run.processed)} / ${fmt(run.target)} t processed` : `${fmt(run.delivered)} t delivered`} · {run.notes} notes</small></div>
+          <div className="run-actions"><button className="icon-btn danger" aria-label={`Delete ${run.name}`} onClick={() => onRemoveLegacy(run)}><Trash2 size={14} /></button></div>
+        </li>)}</ul>
+      </section>;
+    })}
 
     {stored.length > 0 && <p className="fineprint">Tags show the settings in effect at the end of each run; Reuse loads its starting settings. Memories are stored in this browser only and are simulated results, not observed site records. Each replay is rebuilt exactly from the saved starting settings and recorded actions.</p>}
   </div>;

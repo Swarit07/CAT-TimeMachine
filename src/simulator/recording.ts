@@ -1,5 +1,6 @@
-import { addNote, applyConfig, createRun, gradeRoad, markBranch, step } from './engine.ts';
+import { addNote, applyConfig, createRun, markBranch, startGrading, step } from './engine.ts';
 import type { SimConfig, SimState } from './model.ts';
+import type { SegmentId } from './site.ts';
 
 /** Keyframes are kept every this many simulated seconds; any second in between is recomputed exactly. */
 export const KEY_EVERY = 10;
@@ -7,13 +8,13 @@ export const KEY_EVERY = 10;
 /** A user action applied to the live run at simulated time `at`. Replaying the same actions reproduces the run. */
 export type Action =
   | { kind: 'config'; at: number; config: SimConfig }
-  | { kind: 'treatment'; at: number }
+  | { kind: 'grade'; at: number; segment: SegmentId }
   | { kind: 'note'; at: number; pinned: number; text: string }
   | { kind: 'branch'; at: number; discarded: number };
 
 export function applyAction(state: SimState, action: Action): SimState {
   if (action.kind === 'config') return applyConfig(state, action.config);
-  if (action.kind === 'treatment') return gradeRoad(state);
+  if (action.kind === 'grade') return startGrading(state, action.segment);
   if (action.kind === 'note') return addNote(state, action.text, action.pinned);
   return markBranch(state, action.discarded);
 }

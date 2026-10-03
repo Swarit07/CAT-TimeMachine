@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { gradingBlocked } from './engine';
 import { defaultConfig, duration, requiresRestart, simClock, validateConfig } from './model';
 import type { SimConfig, SimEvent, SimState } from './model';
 import { branchRecording, nextState, recordAction, recordStep, startRecording, stateAt } from './recording';
 import type { Action, Recording } from './recording';
 import { decodeRun, deleteLegacyRun, encodeRun, loadLegacyRuns, loadRuns, loadSettings, MAX_RUNS, persistRuns, saveSettings, SERIES_EVERY, seriesOf, seriesPoint, StorageError, summarize } from './storage';
 import type { LegacyRun, SavedRun, SeriesPoint, StoredRun } from './storage';
+import { segmentById } from './site';
+import type { SegmentId } from './site';
 
 export type Mode = 'live' | 'history' | 'memory';
 export type Tone = 'info' | 'success' | 'warning' | 'error';
@@ -15,7 +18,7 @@ export type { SeriesPoint };
 
 interface Snapshot { view: SimState; live: SimState; seriesLength: number }
 const PUBLISH_MS = 80;
-type ActionInput = { kind: 'config'; config: SimConfig } | { kind: 'treatment' } | { kind: 'note'; pinned: number; text: string };
+type ActionInput = { kind: 'config'; config: SimConfig } | { kind: 'grade'; segment: SegmentId } | { kind: 'note'; pinned: number; text: string };
 
 const outcomeMessage = (s: SimState) => s.status === 'complete' ? `Target reached at ${simClock(s.time, s.config)}. Save this run to memory to compare it later.`
   : s.status === 'deadline' ? `Shift ended with ${Math.round(s.crusher.processed).toLocaleString()} of ${s.config.target.toLocaleString()} t processed.`
@@ -286,7 +289,7 @@ export function useSimulator(notify: Notify) {
       const rec = memory.recording;
       const viewed = Math.floor(playheadRef.current);
       const end = recordAction(rec, { kind: 'note', at: rec.end.time, pinned: viewed, text: clean });
-      const updated: StoredRun = { version: 4, engine: memory.engine, id: memory.id, name: memory.name, savedAt: memory.savedAt, config: memory.config, actions: [...rec.actions], events: end.events, series: memory.series, summary: summarize(end) };
+      const updated: StoredRun = { version: 5, engine: memory.engine, id: memory.id, name: memory.name, savedAt: memory.savedAt, config: memory.config, actions: [...rec.actions], events: end.events, series: memory.series, summary: summarize(end) };
       if (persist(storedRef.current.map((r) => r.id === memory.id ? updated : r), 'Note added to this saved memory.')) {
         setMemory({ ...memory, ...updated });
         publish(stateAt(rec, viewed));
@@ -299,11 +302,12 @@ export function useSimulator(notify: Notify) {
     notify(modeRef.current === 'history' ? 'Note pinned to that moment in the run’s history.' : 'Observation recorded at the current simulation time.', 'success');
   }, [act, notify, persist, publish, setMemory]);
 
-  const treatment = useCallback(() => {
-    if (modeRef.current !== 'live') { notify('Return to the live edge to apply an intervention.', 'warning'); return; }
-    if (recRef.current.end.status !== 'running') { notify('This run has finished. Start a new run to try an intervention.', 'warning'); return; }
-    act({ kind: 'treatment' });
-    notify('Road treatment applied. Watch the next cycles to see how the model responds.', 'success');
+  const grade = useCallback((segment: SegmentId) => {
+    if (modeRef.current !== 'live') { notify('Return to the live edge to send the grader.', 'warning'); return; }
+    const blocked = gradingBlocked(recRef.current.end, segment);
+    if (blocked) { notify(blocked, 'warning'); return; }
+    act({ kind: 'grade', segment });
+    notify(`Grader sent to ${segmentById[segment].label}. Traffic slows there until it finishes.`, 'success');
   }, [act, notify]);
 
   const baseline = useMemo(() => {
@@ -321,7 +325,7 @@ export function useSimulator(notify: Notify) {
   return {
     frame: snap.view, live, mode, playing, speed, setSpeed, memory, stored, legacy, linkedId, baseline, baselineId, setBaselineId,
     motionRef, events, series, seriesLength: snap.seriesLength, unsaved, runKey, everPlayed,
-    startNew, seek, returnLive, togglePlay, setPlaying, apply, branchHere, save, openMemory, removeMemory, removeLegacy, renameMemory, note, treatment,
+    startNew, seek, returnLive, togglePlay, setPlaying, apply, branchHere, save, openMemory, removeMemory, removeLegacy, renameMemory, note, grade,
   };
 }
 

@@ -3,7 +3,8 @@ import type { RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { truckPose } from '../simulator/engine';
+import { modelOf, truckPose } from '../simulator/engine';
+import { tipSeconds } from '../simulator/equipment';
 import type { SimState, SimTruck } from '../simulator/model';
 import type { Motion } from '../simulator/useSimulator';
 import { nodes } from '../simulator/site';
@@ -89,9 +90,11 @@ interface FleetProps {
   economy: boolean;
 }
 
-const m = new THREE.Matrix4(), bedM = new THREE.Matrix4(), tmp = new THREE.Matrix4(), loadM = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1);
+const m = new THREE.Matrix4(), bedM = new THREE.Matrix4(), tmp = new THREE.Matrix4(), loadM = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), euler = new THREE.Euler(0, 0, 0, 'YXZ');
+/** The smaller Cat 730 is drawn a little smaller than the 745. */
+const modelScale = { '745': 1, '730': 0.88 } as const;
 const identity = new THREE.Quaternion(), loadOffset = new THREE.Vector3(0, 0.25, 3.85), loadScale = new THREE.Vector3(1, 1, 1);
-const yAxis = new THREE.Vector3(0, 1, 0), xAxis = new THREE.Vector3(1, 0, 0);
+const xAxis = new THREE.Vector3(1, 0, 0);
 const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
 const smooth = (edge0: number, edge1: number, x: number) => { const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0))); return t * t * (3 - 2 * t); };
 const angleLerp = (a: number, b: number, t: number) => { const d = ((b - a) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI; return a + d * t; };
@@ -99,22 +102,26 @@ const angleLerp = (a: number, b: number, t: number) => { const d = ((b - a) % (M
 /** Where tipping trucks reverse to: the crusher hopper or the waste-dump edge. */
 export const tipTargets = { crusher: { x: nodes.crusher.x + 22, z: nodes.crusher.z }, waste: { x: nodes.waste.x + 34, z: nodes.waste.z - 30 } };
 
-interface Pose { x: number; z: number; heading: number; tilt: number; fill: number }
+interface Pose { x: number; y: number; z: number; heading: number; pitch: number; tilt: number; fill: number }
 
-/** Engine position plus purely visual staging: ready-line slots and reversing to tip. */
+/** Engine position plus purely visual staging: ready-line and service-bay slots, and reversing to tip. */
 function visualPose(t: SimTruck, state: SimState): Pose {
   const c = state.config;
   const pose = truckPose(t, c);
   let { x, z, heading } = pose;
-  let tilt = 0, fill = t.payload / c.payload;
+  const y = pose.y;
+  const pitch = t.route && t.route[t.leg] ? Math.atan(pose.grade / 100) : 0;
+  const model = modelOf(t);
+  let tilt = 0, fill = t.payload / model.ratedPayload;
   if (!t.route && t.node === 'ready') {
     const n = nodes.ready;
-    x = n.x - 30 + (t.index % 5) * 15; z = n.z + 22 + Math.floor(t.index / 5) * 16; heading = Math.PI * 0.9;
+    if (t.phase === 'unavailable' && t.service === 'in') { x = n.x + 52 + ((t.index % 2) - 0.5) * 9; z = n.z + 22; heading = Math.PI * 0.5; }
+    else { x = n.x - 30 + (t.index % 5) * 15; z = n.z + 22 + Math.floor(t.index / 5) * 16; heading = Math.PI * 0.9; }
   } else if (!t.route) {
     x += ((t.index % 3) - 1) * 10; z += (Math.floor(t.index / 3) % 3) * 10;
   }
   if (t.phase === 'unloading' && (t.destination === 'crusher' || t.destination === 'waste')) {
-    const progress = Math.min(1, t.phaseSeconds / c.unloadTime);
+    const progress = Math.min(1, t.phaseSeconds / tipSeconds(model, c.tipSpot));
     const tip = tipTargets[t.destination];
     const away = Math.atan2(x - tip.x, z - tip.z);
     const turn = smooth(0, 0.2, progress) * (1 - smooth(0.88, 1, progress));
@@ -126,7 +133,7 @@ function visualPose(t: SimTruck, state: SimState): Pose {
     tilt = Math.sin(tipping * Math.PI) * 0.92;
     fill *= 1 - smooth(0.32, 0.68, tipping);
   }
-  return { x, z, heading, tilt, fill };
+  return { x, y, z, heading, pitch, tilt, fill };
 }
 
 /** Blended pose of one truck for this animation frame (used by the follow camera). */
@@ -135,7 +142,7 @@ export function fleetPose(motion: Motion, index: number) {
   const a = motion.from.trucks[index]?.id === b.id ? motion.from.trucks[index] : b;
   const pb = visualPose(b, motion.to), pa = a === b ? pb : visualPose(a, motion.from);
   const k = Math.hypot(pb.x - pa.x, pb.z - pa.z) < 40 ? motion.alpha : 1;
-  return { x: pa.x + (pb.x - pa.x) * k, z: pa.z + (pb.z - pa.z) * k, heading: angleLerp(pa.heading, pb.heading, k) };
+  return { x: pa.x + (pb.x - pa.x) * k, y: pa.y + (pb.y - pa.y) * k, z: pa.z + (pb.z - pa.z) * k, heading: angleLerp(pa.heading, pb.heading, k) };
 }
 
 export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hovered, onSelect, anchors, dust, economy }: FleetProps) {
@@ -159,7 +166,6 @@ export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hover
     if (!motion || !body.current || !bed.current || !load.current || !lights.current || !wheels.current) return;
     const { from, to, alpha } = motion;
     const count = Math.min(MAX_FLEET, to.trucks.length);
-    const dry = to.wetness < 0.38;
     for (let i = 0; i < count; i++) {
       const b = to.trucks[i];
       const a = from.trucks[i] && from.trucks[i].id === b.id ? from.trucks[i] : b;
@@ -167,13 +173,15 @@ export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hover
       // Blend neighbouring seconds; a jump longer than a second of travel snaps instead of gliding across the site.
       const near = Math.hypot(pb.x - pa.x, pb.z - pa.z) < 40;
       const k = near ? alpha : 1;
-      const px = pa.x + (pb.x - pa.x) * k, pz = pa.z + (pb.z - pa.z) * k;
+      const px = pa.x + (pb.x - pa.x) * k, pz = pa.z + (pb.z - pa.z) * k, py = pa.y + (pb.y - pa.y) * k;
       const heading = angleLerp(pa.heading, pb.heading, k);
+      const pitch = pa.pitch + (pb.pitch - pa.pitch) * k;
       const tilt = pa.tilt + (pb.tilt - pa.tilt) * k;
       const fill = pa.fill + (pb.fill - pa.fill) * k;
       const speed = a.speed + (b.speed - a.speed) * k;
-      q.setFromAxisAngle(yAxis, heading);
-      m.compose(v.set(px, ROAD_Y, pz), q, s);
+      q.setFromEuler(euler.set(-pitch, heading, 0));
+      s.setScalar(modelScale[b.model]);
+      m.compose(v.set(px, py + ROAD_Y, pz), q, s);
       body.current.setMatrixAt(i, m);
       lights.current.setMatrixAt(i, m);
       bedM.copy(m).multiply(tmp.makeTranslation(BED_PIVOT.x, BED_PIVOT.y, BED_PIVOT.z)).multiply(tmp.makeRotationAxis(xAxis, -tilt));
@@ -188,13 +196,15 @@ export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hover
       }
       let anchor = anchors.get(b.id);
       if (!anchor) { anchor = new THREE.Vector3(); anchors.set(b.id, anchor); }
-      anchor.set(px, 9.8, pz);
-      if (!economy && dust.current && dry && speed > 6 && Math.random() < delta * speed * 0.28) {
+      anchor.set(px, py + 9.8, pz);
+      // Dust only where this truck's road is dry enough to raise it.
+      const wet = b.route && b.route[b.leg] ? to.roads[b.route[b.leg].seg].wetness : 0;
+      if (!economy && dust.current && wet < 0.38 && speed > 6 && Math.random() < delta * speed * 0.28) {
         const back = -4.4, side = (Math.random() - 0.5) * 4.6;
-        dust.current.emit(px + Math.sin(heading) * back + Math.cos(heading) * side, 0.8, pz + Math.cos(heading) * back - Math.sin(heading) * side, 3.2 + speed / 10, 0.3 * (1 - to.wetness * 2));
+        dust.current.emit(px + Math.sin(heading) * back + Math.cos(heading) * side, py + 0.8, pz + Math.cos(heading) * back - Math.sin(heading) * side, 3.2 + speed / 10, 0.3 * (1 - wet * 2));
       }
-      if (!economy && dust.current && tilt > 0.4 && Math.random() < delta * 6 * (1 - to.wetness)) {
-        dust.current.emit(px - Math.sin(heading) * 9 + (Math.random() - 0.5) * 5, 1.5, pz - Math.cos(heading) * 9 + (Math.random() - 0.5) * 5, 7, 0.38);
+      if (!economy && dust.current && tilt > 0.4 && Math.random() < delta * 6) {
+        dust.current.emit(px - Math.sin(heading) * 9 + (Math.random() - 0.5) * 5, py + 1.5, pz - Math.cos(heading) * 9 + (Math.random() - 0.5) * 5, 7, 0.38);
       }
     }
     for (const mesh of [body.current, bed.current, load.current, lights.current]) { mesh.count = count; mesh.instanceMatrix.needsUpdate = true; mesh.boundingSphere = null; }
@@ -209,7 +219,7 @@ export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hover
       const anchor = id ? anchors.get(id) : undefined;
       mesh.visible = !!anchor;
       if (anchor) {
-        mesh.position.set(anchor.x, ROAD_Y + 0.08, anchor.z);
+        mesh.position.set(anchor.x, anchor.y - 9.8 + ROAD_Y + 0.08, anchor.z);
         const k = pulse ? 1 + Math.sin(state.clock.elapsedTime * 3.2) * 0.05 : 1;
         mesh.scale.setScalar(k);
       }
@@ -283,10 +293,10 @@ export function excavatorPlacement(id: LoaderId) {
   const dx = j.x - n.x, dz = j.z - n.z, len = Math.hypot(dx, dz);
   const d = { x: dx / len, z: dz / len }, side = { x: -d.z, z: d.x };
   const x = n.x + side.x * 15 - d.x * 6, z = n.z + side.z * 15 - d.z * 6;
-  return { x, z, toTruck: Math.atan2(n.x - x, n.z - z), toFace: Math.atan2(-d.x, -d.z) };
+  return { x, y: n.y, z, toTruck: Math.atan2(n.x - x, n.z - z), toFace: Math.atan2(-d.x, -d.z) };
 }
 
-/** Tracked hydraulic excavator whose swing cycle follows the payload of the truck its face is loading. */
+/** Tracked hydraulic excavator whose dig-swing-dump cycle follows its loader's actual bucket passes. */
 export const Excavator = memo(function Excavator({ id, motionRef, anchors }: { id: LoaderId; motionRef: RefObject<Motion>; anchors: Anchors }) {
   const parts = useMemo(buildExcavator, []);
   const material = useMemo(() => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.12 }), []);
@@ -300,20 +310,17 @@ export const Excavator = memo(function Excavator({ id, motionRef, anchors }: { i
   const place = useMemo(() => excavatorPlacement(id), [id]);
   const pose = useRef({ yaw: place.toTruck, boom: -0.15, stick: 0.2, bucket: 0.2 });
 
-  useEffect(() => { anchors.set(`E-${id}`, new THREE.Vector3(place.x, 12, place.z)); return () => { anchors.delete(`E-${id}`); }; }, [anchors, id, place]);
+  useEffect(() => { anchors.set(`E-${id}`, new THREE.Vector3(place.x, place.y + 12, place.z)); return () => { anchors.delete(`E-${id}`); }; }, [anchors, id, place]);
 
   useFrame((_, delta) => {
     const motion = motionRef.current;
     if (!motion || !upper.current || !boom.current || !stick.current || !bucket.current) return;
-    const { from, to, alpha } = motion;
-    const loadingId = to.loaders[id].loading;
+    const { to, alpha } = motion;
+    const loader = to.loaders[id];
     let target = { yaw: place.toTruck - 0.12, boom: -0.32, stick: 0.35, bucket: 0.35 }, carrying = false;
-    if (loadingId) {
-      const b = to.trucks.find((t) => t.id === loadingId);
-      const a = from.trucks.find((t) => t.id === loadingId);
-      const payload = b ? (a ? a.payload + (b.payload - a.payload) * alpha : b.payload) : 0;
-      const passes = Math.max(2, Math.round(to.config.payload / 7));
-      const cycle = (payload / to.config.payload * passes) % 1;
+    if (loader.loading && loader.spotted && loader.reserved > 1e-9) {
+      // Position within the current pass: the bucket dumps into the truck as the pass completes.
+      const cycle = Math.min(0.999, (loader.timer + alpha) / to.config.faces[id].passSeconds);
       const toward = (x: number, y: number, t: number) => x + (y - x) * (t * t * (3 - 2 * t));
       const face = place.toFace, load = place.toTruck;
       if (cycle < 0.3) { const t = cycle / 0.3; target = { yaw: face, boom: toward(-0.05, -0.42, t), stick: toward(-0.25, 0.75, t), bucket: toward(-0.7, 1.1, t) }; carrying = t > 0.6; }
@@ -335,7 +342,7 @@ export const Excavator = memo(function Excavator({ id, motionRef, anchors }: { i
     if (scoop.current) scoop.current.visible = carrying;
   });
 
-  return <group position={[place.x, 0.05, place.z]}>
+  return <group position={[place.x, place.y + 0.05, place.z]}>
     <mesh geometry={parts.base} material={material} castShadow receiveShadow rotation={[0, place.toTruck, 0]} />
     <group ref={upper}>
       <mesh geometry={parts.upper} material={material} castShadow receiveShadow />

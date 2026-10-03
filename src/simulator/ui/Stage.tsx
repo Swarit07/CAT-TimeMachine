@@ -1,13 +1,14 @@
 import { memo } from 'react';
 import type { CSSProperties } from 'react';
 import { Activity, AlertTriangle, Clock, Crosshair, CloudRain, Flag, Gauge, GitBranch, History, Mountain, Pickaxe, Route, ScanEye, Sun, Tag, X } from 'lucide-react';
-import { metrics } from '../engine';
+import { metrics, modelOf } from '../engine';
 import { stateAt } from '../recording';
 import { duration, simClock } from '../model';
 import type { SimState } from '../model';
 import { phaseColor, phaseLabels, truckTask } from '../phases';
 import type { SavedRun } from '../storage';
 import type { Mode } from '../useSimulator';
+import { segmentById } from '../site';
 import type { SceneStats, ViewName } from '../../scene/World';
 import { fmt, signed } from './primitives';
 
@@ -56,10 +57,10 @@ export const Kpis = memo(function Kpis({ frame, baseline }: { frame: SimState; b
       <strong>{queued + m.queue.blocked}<small>truck{queued + m.queue.blocked === 1 ? '' : 's'}</small></strong>
       <em>{m.queue.blocked ? `${m.queue.blocked} blocked` : `Loader ${m.queue.loader} · Tip ${m.queue.crusher + m.queue.waste} · Road ${m.queue.road}`}</em>
     </div>
-    <div className="kpi weather" style={{ '--wet': `${frame.wetness * 100}%` } as CSSProperties}>
+    <div className="kpi weather" style={{ '--wet': `${m.wettest.wetness * 100}%` } as CSSProperties}>
       <span>{frame.status === 'running' ? <><Clock size={13} />Shift left</> : <><Flag size={13} />Shift</>}</span>
       <strong>{frame.status === 'running' ? duration(m.remainingTime) : frame.status === 'complete' ? 'Done' : frame.status === 'deadline' ? 'Ended' : 'Empty'}</strong>
-      <em>{c.rainfall ? <><CloudRain size={12} /> {c.rainfall} mm/hr · {fmt(frame.wetness * 100)}% wet</> : <><Sun size={12} /> Dry · {c.surface === 'clay' ? 'clay' : 'gravel'}</>}</em>
+      <em title={`Wettest road: ${segmentById[m.wettest.seg].label}`}>{m.rain ? <><CloudRain size={12} /> {m.rain} mm/hr · {fmt(m.wettest.wetness * 100)}% wet</> : m.wettest.wetness >= 0.05 ? <><CloudRain size={12} /> Drying · {segmentById[m.wettest.seg].label} {fmt(m.wettest.wetness * 100)}%</> : <><Sun size={12} /> Dry roads</>}</em>
       <i className="wet-bar" aria-hidden="true" />
     </div>
   </div>;
@@ -123,15 +124,15 @@ export const StageHud = memo(function StageHud({ frame, mode, liveTime, memoryNa
 
     {truck && <div className="machine-card" style={{ '--phase': phaseColor[truck.phase] } as CSSProperties}>
       <div className="machine-card-head">
-        <strong>{truck.id}</strong><span className="phase-pill"><i />{phaseLabels[truck.phase]}</span>
+        <strong>{truck.id}</strong><small className="truck-model">{modelOf(truck).label}</small><span className="phase-pill"><i />{phaseLabels[truck.phase]}</span>
         <button className="icon-btn" aria-label="Deselect truck" onClick={() => onSelect(null)}><X size={15} /></button>
       </div>
-      <p className="machine-task">{truckTask(truck)}</p>
+      <p className="machine-task">{truckTask(truck, frame)}</p>
       <dl>
         <div><dt>Speed</dt><dd>{fmt(truck.speed, 1)} <small>km/h</small></dd></div>
-        <div><dt>Payload</dt><dd>{fmt(truck.payload, 1)} <small>/ {frame.config.payload} t</small></dd></div>
+        <div><dt>Payload</dt><dd>{fmt(truck.payload, 1)} <small>/ {modelOf(truck).ratedPayload} t</small></dd></div>
         <div><dt>Loads tipped</dt><dd>{truck.cycles}</dd></div>
-        <div><dt>Waiting so far</dt><dd>{duration(truck.waitingSeconds)}</dd></div>
+        <div><dt>Waiting so far</dt><dd>{duration(truck.time.queueLoader + truck.time.queueTip + truck.time.roadWait + truck.time.blocked)}</dd></div>
       </dl>
       <button className={`btn small ${follow ? 'primary' : 'quiet'}`} onClick={() => onFollow(!follow)}><Crosshair size={14} />{follow ? 'Stop following' : 'Follow this truck'}</button>
     </div>}

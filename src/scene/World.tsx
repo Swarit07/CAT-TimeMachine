@@ -4,9 +4,10 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { rainAt } from '../simulator/model';
 import type { SimConfig } from '../simulator/model';
 import type { Motion } from '../simulator/useSimulator';
-import { nodes, segmentTable, segments } from '../simulator/site';
+import { elevationAlong, nodes, segmentTable, segments } from '../simulator/site';
 import { Dust, Excavator, Fleet, fleetPose } from './Machines';
 import { phaseColor, phaseLabels } from '../simulator/phases';
 import type { Anchors, DustEmitter } from './Machines';
@@ -51,10 +52,11 @@ export const SITE_RADIUS = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bou
 const site = new THREE.Vector3(bounds.cx, 0, bounds.cz);
 
 const pt = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
+const at = (id: keyof typeof nodes, dx = 0, dz = 0) => pt(nodes[id].x + dx, nodes[id].z + dz, nodes[id].y);
 
 /** Frame a set of plan points from a three-quarter angle, leaving room at the top for the measurement tiles. */
 function fit(outline: THREE.Vector3[], aspect: number, elevation: number, yaw: number) {
-  const target = outline.reduce((sum, p) => sum.add(p), new THREE.Vector3()).multiplyScalar(1 / outline.length).setY(0);
+  const target = outline.reduce((sum, p) => sum.add(p), new THREE.Vector3()).multiplyScalar(1 / outline.length);
   const probe = new THREE.PerspectiveCamera(38, aspect, 1, 20000);
   const direction = new THREE.Vector3(Math.sin(yaw) * Math.cos(elevation), Math.sin(elevation), Math.cos(yaw) * Math.cos(elevation));
   const v = new THREE.Vector3();
@@ -78,14 +80,15 @@ function fit(outline: THREE.Vector3[], aspect: number, elevation: number, yaw: n
 }
 
 function viewFor(name: ViewName, config: SimConfig, aspect: number) {
-  if (name === 'loading') return fit([pt(nodes.north.x, nodes.north.z), pt(nodes.west.x, nodes.west.z), pt(nodes['pit-junction'].x, nodes['pit-junction'].z), pt(nodes.north.x - 60, nodes.north.z - 40), pt(nodes.west.x - 60, nodes.west.z + 40)], aspect, 0.62, 0.5);
+  if (name === 'loading') return fit([at('north'), at('west'), at('pit-junction'), at('north', -60, -40), at('west', -60, 40)], aspect, 0.62, 0.5);
   if (name === 'haul') {
-    const cut = segmentTable('narrow-cut', config.roads['narrow-cut'].length).points;
-    return fit([cut[0], cut[Math.floor(cut.length / 2)], cut.at(-1)!].map((p) => pt(p.x, p.z)), aspect, 0.55, -0.6);
+    const length = config.roads['narrow-cut'].length;
+    const cut = segmentTable('narrow-cut', length).points;
+    return fit([cut[0], cut[Math.floor(cut.length / 2)], cut.at(-1)!].map((p) => pt(p.x, p.z, elevationAlong('narrow-cut', length, p.d))), aspect, 0.55, -0.6);
   }
-  if (name === 'dump') return fit([pt(nodes.crusher.x - 60, nodes.crusher.z), pt(PRODUCT_PILE.x + 30, PRODUCT_PILE.z + 30), pt(nodes.crusher.x, nodes.crusher.z - 50), pt(nodes['cut-top'].x + 80, nodes['cut-top'].z + 30)], aspect, 0.55, 0.3);
-  const outline = [...Object.values(nodes).map((n) => pt(n.x, n.z)), pt(PRODUCT_PILE.x, PRODUCT_PILE.z), pt(WASTE_PILE.x, WASTE_PILE.z)];
-  for (const seg of segments) { const t = segmentTable(seg.id, config.roads[seg.id].length).points; outline.push(pt(t[Math.floor(t.length / 2)].x, t[Math.floor(t.length / 2)].z)); }
+  if (name === 'dump') return fit([at('crusher', -60), pt(PRODUCT_PILE.x + 30, PRODUCT_PILE.z + 30, nodes.crusher.y), at('crusher', 0, -50), at('cut-top', 80, 30)], aspect, 0.55, 0.3);
+  const outline = [...Object.values(nodes).map((n) => pt(n.x, n.z, n.y)), pt(PRODUCT_PILE.x, PRODUCT_PILE.z, nodes.crusher.y), pt(WASTE_PILE.x, WASTE_PILE.z, nodes.waste.y)];
+  for (const seg of segments) { const length = config.roads[seg.id].length; const t = segmentTable(seg.id, length).points; const p = t[Math.floor(t.length / 2)]; outline.push(pt(p.x, p.z, elevationAlong(seg.id, length, p.d))); }
   return fit(outline, aspect, 0.82, 0.18);
 }
 
@@ -148,8 +151,8 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
       if (index >= 0) {
         const p = fleetPose(motion, index);
         const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
-        lookAhead.target.set(p.x + fx * 6, 3, p.z + fz * 6);
-        lookAhead.position.set(p.x - fx * 30 + fz * 14, 19, p.z - fz * 30 - fx * 14);
+        lookAhead.target.set(p.x + fx * 6, p.y + 3, p.z + fz * 6);
+        lookAhead.position.set(p.x - fx * 30 + fz * 14, p.y + 19, p.z - fz * 30 - fx * 14);
         const k = reducedMotion ? 1 : 1 - Math.exp(-delta * 3.2);
         camera.position.lerp(lookAhead.position, k);
         controls.target.lerp(lookAhead.target, reducedMotion ? 1 : 1 - Math.exp(-delta * 5));
@@ -203,7 +206,7 @@ function Atmosphere({ motionRef, economy, lampsRef }: { motionRef: RefObject<Mot
     const height = Math.sin(day * Math.PI);
     const elevation = 0.1 + height * 0.95;
     const azimuth = -1.25 + day * 2.5;
-    const rain = clamp(to.config.rainfall / 28, 0, 1);
+    const rain = clamp(rainAt(to.config, to.time) / 14, 0, 1);
     const distance = a * 2;
     sun.current.position.set(site.x + Math.sin(azimuth) * Math.cos(elevation) * distance, Math.sin(elevation) * distance, site.z + Math.cos(azimuth) * Math.cos(elevation) * distance * 0.8);
     sun.current.target.position.copy(site);
@@ -235,13 +238,13 @@ function Atmosphere({ motionRef, economy, lampsRef }: { motionRef: RefObject<Mot
   </>;
 }
 
-/** Wall-clock rain streaks around the operation; intensity follows configured rainfall. */
+/** Wall-clock rain streaks around the operation; intensity follows the rain falling in the current hour. */
 function Rain({ motionRef, economy, reducedMotion }: { motionRef: RefObject<Motion>; economy: boolean; reducedMotion: boolean }) {
   const MAX = economy ? 900 : 2400;
   const lines = useRef<THREE.LineSegments>(null);
   const field = useMemo(() => {
     const seeds = new Float32Array(MAX * 3);
-    for (let i = 0; i < MAX; i++) seeds.set([site.x + (Math.random() - 0.5) * SITE_RADIUS * 2.4, Math.random() * 80, site.z + (Math.random() - 0.5) * SITE_RADIUS * 2], i * 3);
+    for (let i = 0; i < MAX; i++) seeds.set([site.x + (Math.random() - 0.5) * SITE_RADIUS * 2.4, Math.random() * 100 - 30, site.z + (Math.random() - 0.5) * SITE_RADIUS * 2], i * 3);
     return seeds;
   }, [MAX]);
   const geometry = useMemo(() => {
@@ -253,14 +256,14 @@ function Rain({ motionRef, economy, reducedMotion }: { motionRef: RefObject<Moti
   useFrame((_, delta) => {
     const to = motionRef.current?.to;
     if (!lines.current || !to) return;
-    const count = Math.floor(clamp(to.config.rainfall / 40, 0, 1) * MAX);
+    const count = Math.floor(clamp(rainAt(to.config, to.time) / 16, 0, 1) * MAX);
     lines.current.visible = count > 0;
     if (!count) return;
     const fall = reducedMotion ? 4 : 34;
     const positions = geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < count; i++) {
       let y = field[i * 3 + 1] - delta * fall;
-      if (y < 0) y += 80;
+      if (y < -30) y += 100;
       field[i * 3 + 1] = y;
       const x = field[i * 3], z = field[i * 3 + 2];
       positions.setXYZ(i * 2, x, y, z);
@@ -346,7 +349,8 @@ export const World = memo(function World(props: Props) {
   const dust = useRef<DustEmitter | null>(null);
   const hovered = useRef<string | null>(null);
   const lamps = useRef<THREE.MeshBasicMaterial | null>(null);
-  const truckIds = useMemo(() => Array.from({ length: config.fleetSize }, (_, i) => `T-${String(i + 1).padStart(2, '0')}`), [config.fleetSize]);
+  const idKey = config.trucks.map((t) => t.id).join(',');
+  const truckIds = useMemo(() => idKey.split(','), [idKey]);
   const webgl = useMemo(() => {
     try { const canvas = document.createElement('canvas'); return !!(canvas.getContext('webgl2')); } catch { return false; }
   }, []);
@@ -361,7 +365,7 @@ export const World = memo(function World(props: Props) {
         <Terrain config={config} motionRef={motionRef} anchors={anchors} lampsRef={lamps} />
         <Excavator id="north" motionRef={motionRef} anchors={anchors} />
         <Excavator id="west" motionRef={motionRef} anchors={anchors} />
-        <Fleet motionRef={motionRef} fleetSize={config.fleetSize} selected={selected} hovered={hovered} onSelect={onSelect} anchors={anchors} dust={dust} economy={economy} />
+        <Fleet motionRef={motionRef} fleetSize={config.trucks.length} selected={selected} hovered={hovered} onSelect={onSelect} anchors={anchors} dust={dust} economy={economy} />
         <Dust emitter={dust} />
         <Rain motionRef={motionRef} economy={economy} reducedMotion={reducedMotion} />
         <CameraRig config={config} motionRef={motionRef} view={props.view} follow={props.follow} selected={selected} onFollowEnd={props.onFollowEnd} reducedMotion={reducedMotion} />
@@ -380,7 +384,9 @@ export const World = memo(function World(props: Props) {
       <span data-anchor="crusher" className="scene-label zone">Primary crusher</span>
       <span data-anchor="product" className="scene-label zone">Product stockpile</span>
       <span data-anchor="waste" className="scene-label zone">Waste dump</span>
-      <span data-anchor="ready" className="scene-label zone">Ready line</span>
+      <span data-anchor="ready" className="scene-label zone">Ready line · service bay</span>
+      <span data-anchor="soft-spot" className="scene-label zone warn">Soft spot</span>
+      <span data-anchor="grader" data-kind="machine" className="scene-label machine"><b>G-01</b><span>Motor grader</span></span>
       <span data-anchor="ring" className="scene-label zone">Ring road</span>
       <span data-anchor="narrow-cut" className={`scene-label zone ${config.roads['narrow-cut'].open ? '' : 'warn'}`}>{config.roads['narrow-cut'].open ? 'Narrow cut · single lane' : 'Narrow cut · closed'}</span>
     </div>

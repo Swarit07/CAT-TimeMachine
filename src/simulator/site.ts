@@ -1,13 +1,17 @@
+import type { SurfaceId } from './equipment.ts';
+
 /**
  * Synthetic quarry layout shared by the engine and the 3D scene.
- * Coordinates are metres on a flat plan (x east, z south). The layout is illustrative, not a surveyed site.
+ * Coordinates are metres in plan (x east, z south) with elevation y relative to the ready line's datum.
+ * Roads climb linearly between node elevations, so a segment's grade is its rise over its configured length.
+ * The layout and elevations are illustrative, not a surveyed site.
  */
 export type NodeId = 'north' | 'west' | 'ready' | 'pit-junction' | 'cut-top' | 'south-bend' | 'crusher' | 'waste';
 export type LoaderId = 'north' | 'west';
 export type SegmentId = 'north-access' | 'west-access' | 'ready-line' | 'narrow-cut' | 'crusher-approach' | 'ring-south' | 'ring-east' | 'waste-haul';
 export type NodeKind = 'loader' | 'junction' | 'crusher' | 'waste' | 'ready';
 
-export interface SiteNode { id: NodeId; label: string; kind: NodeKind; x: number; z: number }
+export interface SiteNode { id: NodeId; label: string; kind: NodeKind; x: number; z: number; y: number }
 export interface SegmentSpec {
   id: SegmentId;
   label: string;
@@ -15,6 +19,9 @@ export interface SegmentSpec {
   to: NodeId;
   defaultLength: number;
   defaultSpeed: number;
+  defaultSurface: SurfaceId;
+  defaultDrainage: number;
+  defaultCondition: number;
   width: number;
   /** Which side of the straight line the road curves toward when it is longer than the direct distance. */
   bend: 1 | -1;
@@ -23,25 +30,25 @@ export interface SegmentSpec {
 export interface Leg { seg: SegmentId; dir: 1 | -1 }
 
 export const nodes: Record<NodeId, SiteNode> = {
-  north: { id: 'north', label: 'North pit', kind: 'loader', x: -400, z: -240 },
-  west: { id: 'west', label: 'West face', kind: 'loader', x: -480, z: 176 },
-  ready: { id: 'ready', label: 'Ready line', kind: 'ready', x: -96, z: 112 },
-  'pit-junction': { id: 'pit-junction', label: 'Pit junction', kind: 'junction', x: -192, z: -16 },
-  'cut-top': { id: 'cut-top', label: 'Cut junction', kind: 'junction', x: 144, z: -144 },
-  'south-bend': { id: 'south-bend', label: 'South bend', kind: 'junction', x: 64, z: 304 },
-  crusher: { id: 'crusher', label: 'Primary crusher', kind: 'crusher', x: 416, z: 16 },
-  waste: { id: 'waste', label: 'Waste dump', kind: 'waste', x: 288, z: -400 },
+  north: { id: 'north', label: 'North pit', kind: 'loader', x: -400, z: -240, y: -22 },
+  west: { id: 'west', label: 'West face', kind: 'loader', x: -480, z: 176, y: -14 },
+  ready: { id: 'ready', label: 'Ready line & service bay', kind: 'ready', x: -96, z: 112, y: -6 },
+  'pit-junction': { id: 'pit-junction', label: 'Pit junction', kind: 'junction', x: -192, z: -16, y: -8 },
+  'cut-top': { id: 'cut-top', label: 'Cut junction', kind: 'junction', x: 144, z: -144, y: 0 },
+  'south-bend': { id: 'south-bend', label: 'South bend', kind: 'junction', x: 64, z: 304, y: -2 },
+  crusher: { id: 'crusher', label: 'Primary crusher', kind: 'crusher', x: 416, z: 16, y: 4 },
+  waste: { id: 'waste', label: 'Waste dump', kind: 'waste', x: 288, z: -400, y: 14 },
 };
 
 export const segments: SegmentSpec[] = [
-  { id: 'north-access', label: 'North pit access', from: 'north', to: 'pit-junction', defaultLength: 340, defaultSpeed: 25, width: 13, bend: 1 },
-  { id: 'west-access', label: 'West face access', from: 'west', to: 'pit-junction', defaultLength: 380, defaultSpeed: 25, width: 13, bend: -1 },
-  { id: 'ready-line', label: 'Ready line spur', from: 'ready', to: 'pit-junction', defaultLength: 180, defaultSpeed: 20, width: 12, bend: 1 },
-  { id: 'narrow-cut', label: 'Narrow cut', from: 'pit-junction', to: 'cut-top', defaultLength: 380, defaultSpeed: 25, width: 7, bend: 1, narrow: true },
-  { id: 'crusher-approach', label: 'Crusher approach', from: 'cut-top', to: 'crusher', defaultLength: 340, defaultSpeed: 30, width: 14, bend: -1 },
-  { id: 'ring-south', label: 'South ring road', from: 'pit-junction', to: 'south-bend', defaultLength: 480, defaultSpeed: 30, width: 14, bend: -1 },
-  { id: 'ring-east', label: 'East ring road', from: 'south-bend', to: 'crusher', defaultLength: 530, defaultSpeed: 30, width: 14, bend: -1 },
-  { id: 'waste-haul', label: 'Waste haul road', from: 'cut-top', to: 'waste', defaultLength: 350, defaultSpeed: 25, width: 13, bend: 1 },
+  { id: 'north-access', label: 'North pit access', from: 'north', to: 'pit-junction', defaultLength: 340, defaultSpeed: 25, width: 13, bend: 1, defaultSurface: 'gravel', defaultDrainage: 50, defaultCondition: 20 },
+  { id: 'west-access', label: 'West face access', from: 'west', to: 'pit-junction', defaultLength: 380, defaultSpeed: 25, width: 13, bend: -1, defaultSurface: 'gravel', defaultDrainage: 50, defaultCondition: 20 },
+  { id: 'ready-line', label: 'Ready line spur', from: 'ready', to: 'pit-junction', defaultLength: 180, defaultSpeed: 20, width: 12, bend: 1, defaultSurface: 'gravel', defaultDrainage: 60, defaultCondition: 15 },
+  { id: 'narrow-cut', label: 'Narrow cut', from: 'pit-junction', to: 'cut-top', defaultLength: 380, defaultSpeed: 25, width: 7, bend: 1, narrow: true, defaultSurface: 'clay', defaultDrainage: 30, defaultCondition: 25 },
+  { id: 'crusher-approach', label: 'Crusher approach', from: 'cut-top', to: 'crusher', defaultLength: 340, defaultSpeed: 30, width: 14, bend: -1, defaultSurface: 'rock', defaultDrainage: 80, defaultCondition: 15 },
+  { id: 'ring-south', label: 'South ring road', from: 'pit-junction', to: 'south-bend', defaultLength: 560, defaultSpeed: 30, width: 14, bend: -1, defaultSurface: 'rock', defaultDrainage: 70, defaultCondition: 20 },
+  { id: 'ring-east', label: 'East ring road', from: 'south-bend', to: 'crusher', defaultLength: 600, defaultSpeed: 30, width: 14, bend: -1, defaultSurface: 'rock', defaultDrainage: 70, defaultCondition: 20 },
+  { id: 'waste-haul', label: 'Waste haul road', from: 'cut-top', to: 'waste', defaultLength: 350, defaultSpeed: 25, width: 13, bend: 1, defaultSurface: 'clay', defaultDrainage: 40, defaultCondition: 30 },
 ];
 
 export const segmentById = Object.fromEntries(segments.map((s) => [s.id, s])) as Record<SegmentId, SegmentSpec>;
@@ -100,7 +107,14 @@ export function segmentTable(id: SegmentId, length: number): Table {
   return table;
 }
 
-/** World position and heading at `distance` metres along a leg in its direction of travel. */
+/** Rise from a segment's start node to its end node, metres. */
+export const segmentRise = (id: SegmentId) => nodes[segmentById[id].to].y - nodes[segmentById[id].from].y;
+/** Grade in the direction of travel, % (positive is uphill). */
+export const legGrade = (leg: Leg, length: number) => segmentRise(leg.seg) / length * 100 * leg.dir;
+/** Road elevation `along` metres from the segment's start node. */
+export const elevationAlong = (id: SegmentId, length: number, along: number) => nodes[segmentById[id].from].y + segmentRise(id) * Math.max(0, Math.min(1, along / length));
+
+/** World position, elevation, and heading at `distance` metres along a leg in its direction of travel. */
 export function pointOnLeg(leg: Leg, length: number, distance: number) {
   const table = segmentTable(leg.seg, length);
   const along = Math.max(0, Math.min(length, leg.dir === 1 ? distance : length - distance));
@@ -111,16 +125,26 @@ export function pointOnLeg(leg: Leg, length: number, distance: number) {
   const t = b.d > a.d ? (along - a.d) / (b.d - a.d) : 0;
   const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
   const heading = Math.atan2((b.x - a.x) * leg.dir, (b.z - a.z) * leg.dir);
-  return { x, z, heading };
+  return { x, z, y: elevationAlong(leg.seg, length, along), heading, grade: legGrade(leg, length) };
 }
 
-export interface RoadSettings { length: number; open: boolean; speed: number }
+export interface RoadSettings {
+  length: number;
+  open: boolean;
+  /** Posted speed limit, km/h. */
+  speed: number;
+  surface: SurfaceId;
+  /** Crown and ditch effectiveness, %. */
+  drainage: number;
+  /** Starting surface condition: 0 smooth, 100 badly rutted. */
+  condition: number;
+}
 
-/**
- * Shortest open route by estimated travel time. With `avoidCut`, the narrow cut is used only when no other open route exists.
- * Returns null when the destination cannot be reached on open roads.
- */
-export function findRoute(from: NodeId, to: NodeId, roads: Record<SegmentId, RoadSettings>, avoidCut: boolean): Leg[] | null {
+/** Cost of travelling a segment in a direction (seconds or metres). Infinity skips the segment. */
+export type EdgeCost = (seg: SegmentSpec, dir: 1 | -1) => number;
+
+/** Cheapest open route by `cost`. Returns null when the destination cannot be reached on open roads. */
+export function findRoute(from: NodeId, to: NodeId, roads: Record<SegmentId, { open: boolean }>, cost: EdgeCost): Leg[] | null {
   if (from === to) return [];
   const dist = new Map<NodeId, number>([[from, 0]]);
   const prev = new Map<NodeId, Leg & { node: NodeId }>();
@@ -132,14 +156,15 @@ export function findRoute(from: NodeId, to: NodeId, roads: Record<SegmentId, Roa
     open.delete(current);
     if (current === to) break;
     for (const seg of segments) {
-      const road = roads[seg.id];
-      if (!road.open) continue;
+      if (!roads[seg.id].open) continue;
       const dir: 1 | -1 | 0 = seg.from === current ? 1 : seg.to === current ? -1 : 0;
       if (!dir) continue;
       const next = dir === 1 ? seg.to : seg.from;
       if (!open.has(next)) continue;
-      const cost = dist.get(current)! + road.length / Math.max(1, road.speed / 3.6) + (seg.narrow && avoidCut ? 100000 : 0);
-      if (!dist.has(next) || cost < dist.get(next)!) { dist.set(next, cost); prev.set(next, { seg: seg.id, dir, node: current }); }
+      const step = cost(seg, dir);
+      if (!Number.isFinite(step)) continue;
+      const total = dist.get(current)! + step;
+      if (!dist.has(next) || total < dist.get(next)!) { dist.set(next, total); prev.set(next, { seg: seg.id, dir, node: current }); }
     }
   }
   if (!prev.has(to)) return null;
@@ -148,7 +173,7 @@ export function findRoute(from: NodeId, to: NodeId, roads: Record<SegmentId, Roa
   return legs;
 }
 
-export function routeLength(legs: Leg[], roads: Record<SegmentId, RoadSettings>) {
+export function routeLength(legs: Leg[], roads: Record<SegmentId, { length: number }>) {
   return legs.reduce((sum, leg) => sum + roads[leg.seg].length, 0);
 }
 

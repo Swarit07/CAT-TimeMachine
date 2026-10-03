@@ -42,7 +42,7 @@ export function NumberField({ range, value, onChange, label, disabled }: { range
 export interface DialogAction { label: string; tone?: 'primary' | 'danger' | 'quiet'; onSelect: () => void; autoFocus?: boolean }
 
 /** Accessible modal: focus is trapped, Escape cancels, focus returns to the opener. */
-export function Dialog({ title, children, actions, onClose, icon }: { title: string; children: ReactNode; actions: DialogAction[]; onClose: () => void; icon?: ReactNode }) {
+export function Dialog({ title, children, actions, onClose, icon, wide }: { title: string; children: ReactNode; actions: DialogAction[]; onClose: () => void; icon?: ReactNode; wide?: boolean }) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -61,7 +61,7 @@ export function Dialog({ title, children, actions, onClose, icon }: { title: str
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); firstItem.focus(); }
   };
   return <div className="dialog-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={id} ref={box} onKeyDown={onKey}>
+    <div className={`dialog ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={id} ref={box} onKeyDown={onKey}>
       <button className="dialog-close icon-btn" aria-label="Close" onClick={onClose}><X size={16} /></button>
       {icon && <div className="dialog-icon">{icon}</div>}
       <h2 id={id}>{title}</h2>
