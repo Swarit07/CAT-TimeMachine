@@ -92,12 +92,15 @@ export default function SimulationApp() {
   useEffect(() => { if (selected && !frame.trucks.some((t) => t.id === selected)) { setSelected(null); setFollow(false); } }, [frame.trucks, selected]);
 
   const close = useCallback(() => setDialog(null), []);
+  // Starting or changing a run answers the welcome; its own scenario must not replace the run afterwards.
+  const dismissWelcome = useCallback(() => { setWelcome(false); updatePrefs({ welcomed: true }); }, [updatePrefs]);
   const startFresh = useCallback((config: SimConfig) => {
+    dismissWelcome();
     sim.startNew(config);
     setSelected(null); setFollow(false);
     setView((v) => ({ name: 'overview', nonce: v.nonce + 1 }));
     notify(`New run ready: ${config.name}. Press Play to generate telemetry.`, 'success');
-  }, [sim, notify]);
+  }, [sim, notify, dismissWelcome]);
 
   const requestNewRun = useCallback((config: SimConfig) => {
     if (!sim.unsaved) { startFresh(config); return; }
@@ -115,8 +118,8 @@ export default function SimulationApp() {
 
   const handleApply = useCallback((next: SimConfig) => {
     if (requiresRestart(live.config, next)) requestNewRun(next);
-    else sim.apply(next);
-  }, [live.config, requestNewRun, sim]);
+    else { dismissWelcome(); sim.apply(next); }
+  }, [live.config, requestNewRun, sim, dismissWelcome]);
 
   const requestBranch = useCallback(() => {
     const later = live.time - frame.time;
@@ -275,8 +278,12 @@ export default function SimulationApp() {
       {!welcome && prefs.guide && <Guide steps={steps} onAction={guideAction} onClose={() => updatePrefs({ guide: false })} />}
       {!welcome && prefs.hint && <div className="hint-chip" onPointerDown={() => updatePrefs({ hint: false })}>Drag to orbit · Scroll to zoom · Click a truck<button className="icon-btn" aria-label="Dismiss tip" onClick={() => updatePrefs({ hint: false })}><X size={13} /></button></div>}
       {welcome && <Welcome
-        onStart={(config) => { setWelcome(false); updatePrefs({ welcomed: true }); setDraftState(config); sim.startNew(config); sim.setSpeed(10); setTimeout(() => sim.togglePlay(), 0); }}
-        onExplore={() => { setWelcome(false); updatePrefs({ welcomed: true }); openTab('conditions'); }} />}
+        onStart={(config) => {
+          // Reopened over a run with unsaved history: the usual save-or-discard choice, never a silent replacement.
+          if (sim.unsaved) { dismissWelcome(); requestNewRun(config); return; }
+          dismissWelcome(); setDraftState(config); sim.startNew(config); sim.setSpeed(10); setTimeout(() => sim.togglePlay(), 0);
+        }}
+        onExplore={() => { dismissWelcome(); openTab('conditions'); }} />}
     </main>
 
     <Timeline frame={frame} config={frame.config} mode={mode} edge={edge} playing={sim.playing} speed={sim.speed} series={sim.series} seriesLength={sim.seriesLength}
