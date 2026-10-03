@@ -93,9 +93,10 @@ export const MachinesPanel = memo(function MachinesPanel({ frame, events, mode, 
     const start = f.ore + f.waste;
     const left = l.ore + l.waste + l.reserved;
     const loading = l.loading ? frame.trucks.find((t) => t.id === l.loading) : null;
+    const bay = frame.trucks.find((t) => t.bay?.node === id && t.id !== l.loading);
     const activity = l.exhausted ? 'Face exhausted'
       : loading ? `Loading ${loading.id}: ${!l.spotted ? 'truck reversing in' : `pass ${Math.min(l.passes + 1, loading.plan?.passes ?? 1)} of ${loading.plan?.passes ?? '?'}`} · ${fmt(loading.payload, 1)} t ${loading.material === 'waste' ? 'unsuitable' : 'ore'}`
-        : 'Waiting for a truck';
+        : bay ? `${bay.id} ${bay.payload > 0 ? 'pulling out loaded' : 'entering the loading bay'}` : 'Waiting for a truck';
     return <div className="site-row" key={id}>
       <span className="loader-icon"><Pickaxe size={16} /></span>
       <span className="site-main">
@@ -107,6 +108,7 @@ export const MachinesPanel = memo(function MachinesPanel({ frame, events, mode, 
     </div>;
   };
 
+  const pocket = frame.trucks.find((t) => t.bay?.node === 'crusher');
   return <div className="panel-body machines">
     <header className="panel-intro">
       <h2>Site &amp; machines</h2>
@@ -118,7 +120,7 @@ export const MachinesPanel = memo(function MachinesPanel({ frame, events, mode, 
       <span className="loader-icon"><Factory size={16} /></span>
       <span className="site-main">
         <strong>Primary crusher <small>· {fmt(c.crusherRate)} t/hr · busy {fmt(m.crusherBusy)}%</small></strong>
-        <small>{fmt(m.processed)} t processed · {fmt(m.delivered)} t delivered · {frame.crusher.unloading ? `${frame.crusher.unloading} tipping` : m.queue.crusher ? `${m.queue.crusher} waiting to tip` : 'pocket free'}</small>
+        <small>{fmt(m.processed)} t processed · {fmt(m.delivered)} t delivered · {frame.crusher.unloading ? `${frame.crusher.unloading} tipping` : pocket ? `${pocket.id} ${pocket.payload > 0 ? 'in the pocket' : 'pulling out of the pocket'}` : m.queue.crusher ? `${m.queue.crusher} waiting to tip` : 'pocket free'}</small>
         <span className="bar buffer" aria-label={`Buffer ${fmt(frame.crusher.buffer)} of ${c.bufferCapacity} tonnes`}><span style={{ width: `${frame.crusher.buffer / c.bufferCapacity * 100}%` }} /></span>
       </span>
       <span className="site-figure"><strong>{fmt(frame.crusher.buffer)}</strong><small>/ {c.bufferCapacity} t buffer</small></span>

@@ -104,31 +104,25 @@ export const tipTargets = { crusher: { x: nodes.crusher.x + 22, z: nodes.crusher
 
 interface Pose { x: number; y: number; z: number; heading: number; pitch: number; tilt: number; fill: number }
 
-/** Engine position plus purely visual staging: ready-line and service-bay slots, and reversing to tip. */
+/**
+ * Engine position (lanes, bays, holding areas, ready line: see truckPose) plus the tipping manoeuvre: a truck
+ * reverses straight back from its bay, which faces away from the hopper or the dump edge, and pulls forward again.
+ */
 function visualPose(t: SimTruck, state: SimState): Pose {
   const c = state.config;
-  const pose = truckPose(t, c);
-  let { x, z, heading } = pose;
-  const y = pose.y;
-  const pitch = t.route && t.route[t.leg] ? Math.atan(pose.grade / 100) : 0;
+  const pose = truckPose(t, c, state.trucks);
+  let { x, z } = pose;
+  const { y, heading } = pose;
+  const pitch = Math.atan(pose.grade / 100);
   const model = modelOf(t);
   let tilt = 0, fill = t.payload / model.ratedPayload;
-  if (!t.route && t.node === 'ready') {
-    const n = nodes.ready;
-    if (t.phase === 'unavailable' && t.service === 'in') { x = n.x + 52 + ((t.index % 2) - 0.5) * 9; z = n.z + 22; heading = Math.PI * 0.5; }
-    else { x = n.x - 30 + (t.index % 5) * 15; z = n.z + 22 + Math.floor(t.index / 5) * 16; heading = Math.PI * 0.9; }
-  } else if (!t.route) {
-    x += ((t.index % 3) - 1) * 10; z += (Math.floor(t.index / 3) % 3) * 10;
-  }
   if (t.phase === 'unloading' && (t.destination === 'crusher' || t.destination === 'waste')) {
     const progress = Math.min(1, t.phaseSeconds / tipSeconds(model, c.tipSpot));
     const tip = tipTargets[t.destination];
-    const away = Math.atan2(x - tip.x, z - tip.z);
     const turn = smooth(0, 0.2, progress) * (1 - smooth(0.88, 1, progress));
-    heading = angleLerp(heading, away, turn);
     const reach = Math.hypot(tip.x - x, tip.z - z);
     const back = turn * Math.max(0, reach - 12);
-    x += (tip.x - x) / (reach || 1) * back; z += (tip.z - z) / (reach || 1) * back;
+    x -= Math.sin(heading) * back; z -= Math.cos(heading) * back;
     const tipping = Math.max(0, Math.min(1, (progress - 0.22) / 0.62));
     tilt = Math.sin(tipping * Math.PI) * 0.92;
     fill *= 1 - smooth(0.32, 0.68, tipping);

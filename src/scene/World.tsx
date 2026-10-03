@@ -117,11 +117,19 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
     return () => { controls.removeEventListener('start', stop); controls.dispose(); };
   }, [controls, onFollowEnd]);
   useEffect(() => { controls.maxDistance = SITE_RADIUS * 4; (camera as THREE.PerspectiveCamera).far = SITE_RADIUS * 14; camera.updateProjectionMatrix(); }, [camera, controls]);
+  /** A narrow stage needs the camera further away to fit the site, so zoom-out always reaches the requested framing. */
+  const allow = (goal: { position: THREE.Vector3; target: THREE.Vector3 }) => {
+    controls.maxDistance = Math.max(SITE_RADIUS * 4, goal.position.distanceTo(goal.target) * 1.15);
+    const perspective = camera as THREE.PerspectiveCamera;
+    const far = Math.max(SITE_RADIUS * 14, controls.maxDistance * 4);
+    if (perspective.far !== far) { perspective.far = far; perspective.updateProjectionMatrix(); }
+  };
 
   // Camera moves are short, eased tweens; reduced motion snaps directly.
   const first = useRef(true);
   useEffect(() => {
     const goal = viewFor(view.name, config, size.width / Math.max(1, size.height));
+    allow(goal);
     if (first.current && !reducedMotion) {
       camera.position.copy(goal.position).multiplyScalar(1.6).setY(goal.position.y * 2.1);
       controls.target.copy(goal.target);
@@ -139,6 +147,7 @@ function CameraRig({ config, motionRef, view, follow, selected, onFollowEnd, red
     if (first.current || userMoved.current || followRef.current) return;
     const handle = window.setTimeout(() => {
       const goal = viewFor(view.name, config, size.width / Math.max(1, size.height));
+      allow(goal);
       tween.current = { fromP: camera.position.clone(), fromT: controls.target.clone(), toP: goal.position, toT: goal.target, t: 0, duration: reducedMotion ? 0.001 : 0.5 };
     }, 150);
     return () => window.clearTimeout(handle);
@@ -189,11 +198,15 @@ function Atmosphere({ motionRef, economy, lampsRef }: { motionRef: RefObject<Mot
   useEffect(() => { scene.fog = fog; return () => { scene.fog = null; }; }, [scene, fog]);
   useEffect(() => {
     if (economy) { scene.environment = null; return; }
+    // The room scene is only needed to bake the environment map; the baked render target lives until cleanup.
     const pmrem = new THREE.PMREMGenerator(gl);
-    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = env;
+    const room = new RoomEnvironment();
+    const target = pmrem.fromScene(room, 0.04);
+    room.dispose();
+    pmrem.dispose();
+    scene.environment = target.texture;
     scene.environmentIntensity = 0.35;
-    return () => { scene.environment = null; env.dispose(); pmrem.dispose(); };
+    return () => { if (scene.environment === target.texture) scene.environment = null; target.dispose(); };
   }, [scene, gl, economy]);
   useEffect(() => () => dome.dispose(), [dome]);
   const top = useMemo(() => new THREE.Color(), []), horizon = useMemo(() => new THREE.Color(), []), warm = useMemo(() => new THREE.Color(), []), noon = useMemo(() => new THREE.Color('#fff2de'), []);

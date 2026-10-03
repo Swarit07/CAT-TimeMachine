@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addNote, advance, createRun, step } from './engine.ts';
-import { cloneConfig, defaultConfig, faceLimits, issueLimits, limits, normalizeField, normalizeValue, presets, rainLimits, roadLimits, truckLimits } from './model.ts';
+import { cloneConfig, defaultConfig, EVENT_LIMITS, faceLimits, issueLimits, limits, normalizeField, normalizeValue, presets, rainLimits, roadLimits, truckLimits } from './model.ts';
 import type { FaceKey, NumericKey, RoadKey, SimConfig } from './model.ts';
 import { applyAction, branchRecording, recordAction, recordStep, replay, startRecording, stateAt } from './recording.ts';
 import type { Recording } from './recording.ts';
 import { lengthLimits, segments } from './site.ts';
-import { decodeRun, encodeRun, validateStoredRun } from './storage.ts';
+import { decodeRun, encodeRun, loadRuns, persistRuns, StorageError, validateStoredRun } from './storage.ts';
 
 const closedCut = (): SimConfig => { const c = cloneConfig(defaultConfig); c.roads['narrow-cut'].open = false; return c; };
 const onGrid = (range: [number, number, number], value: number, label: string) => assert.equal(normalizeValue(range, value), value, `${label} = ${value}`);
@@ -120,4 +120,65 @@ test('notes pinned to an earlier moment stay chronological with unique ids', () 
   assert.deepEqual(times, [...times].sort((a, b) => a - b));
   assert.equal(s.events.find((e) => e.detail.includes('ruts'))?.time, 120);
   assert.equal(new Set(s.events.map((e) => e.id)).size, s.events.length);
+});
+
+/** A throwaway browser storage for save-and-reload tests. */
+function withStorage(run: (values: Map<string, string>) => void) {
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, String(v)); } } });
+  try { run(values); } finally { delete (globalThis as { localStorage?: unknown }).localStorage; }
+}
+
+test('a memory with many live changes at once survives save, reload, and an exact replay', () => {
+  // Independent QA reproduction: every road closed and at 50 km/h, both faces and the crusher edited in one live change.
+  const rec = startRecording(defaultConfig);
+  recordStep(rec);
+  const edited = cloneConfig(defaultConfig);
+  for (const road of Object.values(edited.roads)) { road.speed = 50; road.open = false; }
+  for (const face of Object.values(edited.faces)) { face.bucket = 12; face.fill = 110; face.passSeconds = 60; face.spotSeconds = 120; }
+  edited.crusherRate = 2000;
+  edited.tipSpot = 90;
+  recordAction(rec, { kind: 'config', at: rec.end.time, config: edited });
+  for (let i = 0; i < 600; i++) recordStep(rec);
+  const detail = rec.end.events.find((e) => e.kind === 'intervention')!.detail;
+  assert.ok(detail.length <= EVENT_LIMITS.detail, `${detail.length} characters`);
+  assert.match(detail, /Crusher capacity: 900 t\/hr → 2,000 t\/hr .* and \d+ more changes$/);
+  withStorage(() => {
+    const stored = encodeRun(rec, 'All live changes');
+    assert.equal(persistRuns([stored]).length, 1);
+    const reloaded = loadRuns();
+    assert.equal(reloaded.length, 1, 'the memory is still there after a reload');
+    const decoded = decodeRun(reloaded[0]);
+    assert.equal(decoded.replayable, true);
+    assert.equal(decoded.mismatch, false);
+    assert.deepEqual(decoded.recording.end, rec.end, 'the replay rebuilds the saved run exactly');
+  });
+});
+
+test('memories saved before the event limit are kept, with over-long text shortened, never dropped', () => {
+  withStorage((values) => {
+    const stored = JSON.parse(JSON.stringify(encodeRun(liveRun(300), 'Saved by checkpoint 2')));
+    stored.engine = 3;
+    stored.events.push({ id: 'event:99', time: 1, kind: 'intervention', title: 'Operating decision changed', detail: 'x'.repeat(1028) });
+    values.set('cat-track:runs:v5', JSON.stringify([stored]));
+    const [kept] = loadRuns();
+    assert.ok(kept, 'the earlier memory is still listed');
+    assert.equal(kept.id, stored.id);
+    const long = kept.events.find((e) => e.id === 'event:99')!;
+    assert.equal(long.detail.length, EVENT_LIMITS.detail);
+    assert.ok(long.detail.endsWith('…'));
+    assert.equal(decodeRun(kept).replayable, false, 'a memory from an earlier engine is shown from its saved summary');
+  });
+});
+
+test('saving refuses anything the reader would reject, so a successful save always reloads', () => {
+  withStorage((values) => {
+    const good = encodeRun(liveRun(300), 'Good');
+    persistRuns([good]);
+    const before = values.get('cat-track:runs:v5');
+    const tooMany = { ...good, id: 'other', actions: Array.from({ length: 2001 }, (_, i) => ({ kind: 'note' as const, at: i, pinned: i, text: 'n' })) };
+    assert.throws(() => persistRuns([tooMany, good]), StorageError);
+    assert.equal(values.get('cat-track:runs:v5'), before, 'nothing was written');
+    assert.equal(loadRuns().length, 1);
+  });
 });

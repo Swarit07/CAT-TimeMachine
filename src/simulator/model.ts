@@ -1,10 +1,10 @@
 import { surfaceIds, surfaces, truckModelIds, truckModels } from './equipment.ts';
 import type { FaceLoading, LoadPlan, SpeedLimit, SurfaceId, TruckModelId } from './equipment.ts';
 import { lengthLimits, loaderIds, nodes, segmentById, segmentIds, segments } from './site.ts';
-import type { Leg, LoaderId, NodeId, RoadSettings, SegmentId } from './site.ts';
+import type { Leg, LoaderId, NodeId, RoadSettings, SegmentId, ServicePoint } from './site.ts';
 
 /** Bump when the step function changes in a way that would alter replayed outcomes. */
-export const ENGINE_VERSION = 3;
+export const ENGINE_VERSION = 4;
 export const MAX_TRUCKS = 10;
 
 export interface TruckSpec {
@@ -111,6 +111,10 @@ export interface SimTruck {
   plan: LoadPlan | null;
   service: ServiceState;
   serviceStart: number;
+  /** The bay this truck holds, from entering it until it has pulled clear (or moved aside). */
+  bay: { node: ServicePoint; slot: number } | null;
+  /** The service point whose holding area this truck is parked in (or pulling out of), off the road. */
+  holding: ServicePoint | null;
   time: TruckTime;
 }
 
@@ -149,6 +153,8 @@ export const emptyQueues = (): QueueTime => ({ north: 0, west: 0, crusher: 0, wa
 export type JobStatus = 'running' | 'complete' | 'deadline' | 'exhausted';
 export type EventKind = 'environment' | 'operation' | 'intervention' | 'note';
 export interface SimEvent { id: string; time: number; kind: EventKind; title: string; detail: string }
+/** Longest event title and detail, in characters. The engine never writes longer text and saved memories are held to it. */
+export const EVENT_LIMITS = { title: 160, detail: 800 } as const;
 
 export interface SimState {
   time: number;
@@ -363,6 +369,7 @@ export const resizeRain = (rain: number[], hours: number) => Array.from({ length
 export interface ConfigChange { key: string; label: string; from: string; to: string; structural: boolean }
 
 export const clockAt = (config: Pick<SimConfig, 'startHour'>, minutes: number) => simClock(minutes * 60, config as SimConfig);
+const truckText = (t: TruckSpec) => `${truckModels[t.model].label} at ${nodes[t.face].label}`;
 const fleetText = (trucks: TruckSpec[]) => {
   const counts = new Map<string, number>();
   for (const t of trucks) counts.set(truckModels[t.model].label, (counts.get(truckModels[t.model].label) ?? 0) + 1);
@@ -386,14 +393,22 @@ export function diffConfig(a: SimConfig, b: SimConfig): ConfigChange[] {
   }
   push('routing', 'Routing rule', routingLabels[a.routing].toLowerCase(), routingLabels[b.routing].toLowerCase(), false);
   push('reassign', fieldMeta.reassign.label, a.reassign ? 'on' : 'off', b.reassign ? 'on' : 'off', false);
-  const sameFleet = a.trucks.length === b.trucks.length && a.trucks.every((t, i) => t.id === b.trucks[i].id && t.model === b.trucks[i].model);
-  if (!sameFleet) push('trucks', 'Fleet', fleetText(a.trucks), fleetText(b.trucks), true);
-  else a.trucks.forEach((t, i) => {
-    const u = b.trucks[i];
-    push(`trucks.${t.id}.face`, `${t.id} assignment`, nodes[t.face].label, nodes[u.face].label, false);
-    push(`trucks.${t.id}.availableFrom`, `${t.id} joins`, clockAt(a, t.availableFrom), clockAt(b, u.availableFrom), false);
-    push(`trucks.${t.id}.service`, `${t.id} service`, serviceText(a, t), serviceText(b, u), false);
-  });
+  // Trucks are compared by their persistent id, so a model swap between two trucks is a change even when the
+  // fleet's totals stay the same. Adding, removing, re-ordering, or re-modelling a truck needs a new run.
+  push('trucks', 'Fleet', fleetText(a.trucks), fleetText(b.trucks), true);
+  const before = new Map(a.trucks.map((t) => [t.id, t]));
+  const after = new Set(b.trucks.map((t) => t.id));
+  for (const t of a.trucks) if (!after.has(t.id)) push(`trucks.${t.id}`, t.id, truckText(t), 'removed', true);
+  for (const u of b.trucks) {
+    const t = before.get(u.id);
+    if (!t) { push(`trucks.${u.id}`, u.id, 'not in the fleet', truckText(u), true); continue; }
+    push(`trucks.${u.id}.model`, `${u.id} model`, truckModels[t.model].label, truckModels[u.model].label, true);
+    push(`trucks.${u.id}.face`, `${u.id} assignment`, nodes[t.face].label, nodes[u.face].label, false);
+    push(`trucks.${u.id}.availableFrom`, `${u.id} joins`, clockAt(a, t.availableFrom), clockAt(b, u.availableFrom), false);
+    push(`trucks.${u.id}.service`, `${u.id} service`, serviceText(a, t), serviceText(b, u), false);
+  }
+  const shared = (list: TruckSpec[]) => list.filter((t) => before.has(t.id) && after.has(t.id)).map((t) => t.id).join(', ');
+  push('trucks.order', 'Fleet order', shared(a.trucks), shared(b.trucks), true);
   for (const id of loaderIds) for (const key of Object.keys(faceLimits) as FaceKey[]) {
     const meta = faceMeta[key];
     push(`faces.${id}.${key}`, `${nodes[id].label} ${meta.label.toLowerCase()}`, number(a.faces[id][key], meta.unit), number(b.faces[id][key], meta.unit), key === 'ore' || key === 'waste');

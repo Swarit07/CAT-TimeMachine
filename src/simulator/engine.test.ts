@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addNote, advance, applyConfig, capAt, createRun, densityOf, GAP, gradingBlocked, isTravelling, materialBalance, metrics, startGrading, step } from './engine.ts';
+import { addNote, advance, applyConfig, BAYS, capAt, createRun, densityOf, GAP, gradingBlocked, isTravelling, LANE, legEnd, materialBalance, metrics, startGrading, step, truckPose } from './engine.ts';
 import { fuelRate, GRADING, loadPlan, SOFT_SPOT, speedCap, truckModels } from './equipment.ts';
 import { cloneConfig, defaultConfig, diffConfig, presets, shiftSeconds } from './model.ts';
-import type { FaceSpec, SimConfig, SimState, TruckSpec } from './model.ts';
-import { findRoute, lengthLimits, nodes, segmentById, segments, segmentTable } from './site.ts';
+import type { FaceSpec, SimConfig, SimState, SimTruck, TruckSpec } from './model.ts';
+import { findRoute, isDeadEnd, isServicePoint, lengthLimits, nodes, segmentById, segments, segmentTable, servicePoints } from './site.ts';
 import type { LoaderId, SegmentId } from './site.ts';
 import { parseScenario } from './storage.ts';
 
@@ -54,14 +54,45 @@ function assertInvariants(s: SimState) {
   }
   const onCut = s.trucks.filter((t) => isTravelling(t) && t.route![t.leg].seg === 'narrow-cut');
   assert.ok(new Set(onCut.map((t) => t.route![t.leg].dir)).size <= 1, `narrow cut is one direction at a time at ${s.time}`);
+  // Bays: one truck per bay, held by every truck being served and by every truck standing in a bay area.
+  const inBayArea = (t: SimTruck) => {
+    const leg = t.route?.[t.leg];
+    if (!leg) return null;
+    const node = legEnd(leg);
+    return isServicePoint(node) && (node === t.destination || isDeadEnd(node) || t.bay?.node === node) && t.offset > c.roads[leg.seg].length - GAP + 1e-6 ? node : null;
+  };
+  for (const node of servicePoints) {
+    const holders = s.trucks.filter((t) => t.bay?.node === node);
+    assert.ok(holders.length <= BAYS[node], `${node} has at most ${BAYS[node]} bay(s) at ${s.time}`);
+    assert.equal(new Set(holders.map((t) => t.bay!.slot)).size, holders.length, `${node} bays are distinct at ${s.time}`);
+    assert.ok(holders.every((t) => t.bay!.slot < BAYS[node]));
+  }
+  for (const t of s.trucks) {
+    assert.ok(!(t.bay && t.holding), `${t.id} is never in a bay and a holding area at once`);
+    if (t.phase === 'loading' || t.phase === 'unloading') assert.equal(t.bay?.node, t.destination, `${t.id} is served only in its bay at ${s.time}`);
+    const area = inBayArea(t);
+    if (area) assert.equal(t.bay?.node, area, `${t.id} stands in the ${area} bay area only while holding a bay there, at ${s.time}`);
+    if (t.holding && !t.route) assert.equal(t.node, t.holding, `${t.id} parks in its own holding area`);
+  }
+  // Following distance on the road, for every truck not standing in a bay.
   const groups = new Map<string, number[]>();
-  for (const t of s.trucks) if (t.route && t.route[t.leg] && t.phase !== 'unassigned') {
+  for (const t of s.trucks) if (t.route && t.route[t.leg] && !inBayArea(t)) {
     const key = `${t.route[t.leg].seg}:${t.route[t.leg].dir}`;
     groups.set(key, [...(groups.get(key) ?? []), t.offset]);
   }
   for (const [key, offsets] of groups) {
     offsets.sort((a, b) => a - b);
     for (let i = 1; i < offsets.length; i++) assert.ok(offsets[i] - offsets[i - 1] >= GAP - 1e-6, `following distance on ${key} at ${s.time}`);
+  }
+  // Physical space, from the pose the scene draws: nobody shares a bay, a holding slot, the ready line, or a queue at a
+  // service point. Trucks passing in opposite lanes are two lane offsets apart.
+  const poses = s.trucks.map((t) => ({ t, p: truckPose(t, c, s.trucks) }));
+  const nearService = (p: { x: number; z: number }) => servicePoints.some((n) => Math.hypot(nodes[n].x - p.x, nodes[n].z - p.z) < 70) || Math.hypot(nodes.ready.x - p.x, nodes.ready.z - p.z) < 90;
+  for (let i = 0; i < poses.length; i++) for (let j = i + 1; j < poses.length; j++) {
+    const a = poses[i], b = poses[j];
+    if ((a.t.speed > 0.1 && b.t.speed > 0.1) || (!nearService(a.p) && !nearService(b.p))) continue;
+    const d = Math.hypot(a.p.x - b.p.x, a.p.z - b.p.z);
+    assert.ok(d >= 2 * LANE - 0.05, `${a.t.id} and ${b.t.id} are ${d.toFixed(1)} m apart at ${s.time}`);
   }
 }
 
@@ -377,4 +408,99 @@ test('moving trucks between faces takes effect at each truck’s next dispatch',
   s = advance(s, 2400);
   for (const t of s.trucks) if (t.cycles > cyclesAtChange.get(t.id)! + 1) assert.equal(t.assignment, 'west', `${t.id} moved to West face after its next dispatch`);
   assert.ok(s.trucks.every((t) => t.assignment === 'west'));
+});
+
+const reopen = (s: SimState, patch: Partial<Record<SegmentId, Partial<SimConfig['roads']['narrow-cut']>>>) => applyConfig(s, { ...s.config, roads: withRoads(patch, s.config) });
+const cutDirections = (s: SimState) => new Set(s.trucks.filter((t) => isTravelling(t) && t.route![t.leg].seg === 'narrow-cut').map((t) => t.route![t.leg].dir));
+
+test('the single-lane cut admits one direction at a time when stranded trucks resume after a reopening', () => {
+  // Independent QA reproduction: close the cut and the south ring at 570 s, wait 1,500 s, reopen only the cut.
+  let s = advance(createRun(defaultConfig), 570);
+  s = advance(reopen(s, { 'narrow-cut': { open: false }, 'ring-south': { open: false } }), 1500);
+  assert.ok(s.trucks.filter((t) => t.wait === 'no-route').length >= 2, 'trucks are stranded on both sides of the cut');
+  s = reopen(s, { 'narrow-cut': { open: true } });
+  for (let i = 0; i < 1800 && s.status === 'running'; i++) { s = step(s); assertInvariants(s); }
+  assert.ok(s.trucks.every((t) => t.wait !== 'no-route'), 'every stranded truck resumed');
+  // The same rule holds whenever the closure happens and whichever road reopens first.
+  for (let closeAt = 300; closeAt <= 2400; closeAt += 150) {
+    for (const order of [['narrow-cut'], ['ring-south', 'narrow-cut']] as SegmentId[][]) {
+      let r = advance(createRun(defaultConfig), closeAt);
+      r = reopen(r, { 'narrow-cut': { open: false }, 'ring-south': { open: false } });
+      for (const seg of order) {
+        for (let i = 0; i < 600 && r.status === 'running'; i++) { r = step(r); assert.ok(cutDirections(r).size <= 1, `one direction on the cut at ${r.time} (closed at ${closeAt})`); }
+        r = reopen(r, { [seg]: { open: true } });
+      }
+      for (let i = 0; i < 900 && r.status === 'running'; i++) { r = step(r); assert.ok(cutDirections(r).size <= 1, `one direction on the cut at ${r.time} after reopening (closed at ${closeAt})`); }
+    }
+  }
+});
+
+test('a truck keeps its bay until it pulls clear, and a truck with no work waits in a holding area', () => {
+  // Independent QA reproduction: one small North pit and nothing at West. Trucks run out of work at the crusher.
+  let s = createRun(config({ faces: withFaces({ north: { ore: 100 }, west: { ore: 0, waste: 0 } }) }));
+  let parked = 0;
+  while (s.status === 'running') {
+    s = step(s);
+    assertInvariants(s);
+    parked = Math.max(parked, s.trucks.filter((t) => t.holding === 'crusher' && !t.route).length);
+    if (s.time === 840) {
+      const [a, b] = ['T-02', 'T-03'].map((id) => truckPose(s.trucks.find((t) => t.id === id)!, s.config, s.trucks));
+      assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 8, 'the trucks QA found sharing one pose are apart');
+    }
+  }
+  assert.equal(s.status, 'exhausted');
+  assert.ok(parked >= 2, 'trucks with nothing to load wait in the crusher holding area, not in the pocket');
+});
+
+test('when faces run out, trucks park in holding areas without overlapping', () => {
+  let s = createRun(config({ reassign: false, faces: withFaces({ north: { ore: 600 } }) }));
+  for (let i = 0; i < 5400; i++) { s = step(s); assertInvariants(s); }
+  // North pit trucks wait where they were when they ran out of work: beside the empty face, or beside the crusher after their last load.
+  const parked = s.trucks.filter((t) => t.wait === 'no-material' && !t.route);
+  assert.equal(parked.length, 3);
+  assert.ok(parked.some((t) => t.holding === 'north') && parked.some((t) => t.holding === 'crusher'));
+  assert.ok(s.events.some((e) => e.title === 'North pit face exhausted'));
+});
+
+test('blocked exits: a truck that cannot leave moves aside, others are still served, and it leaves when a road opens', () => {
+  // Close both roads out of the crusher. Trucks already on them still arrive and tip, then cannot leave.
+  let s = advance(createRun(defaultConfig), 1500);
+  s = reopen(s, { 'crusher-approach': { open: false }, 'ring-east': { open: false } });
+  let tippedAfter = 0, maxParked = 0;
+  const received = s.crusher.received;
+  for (let i = 0; i < 1200; i++) {
+    const before = s;
+    s = step(s);
+    assertInvariants(s);
+    tippedAfter += s.trucks.filter((t) => t.phase === 'unloading' && before.trucks[t.index].phase !== 'unloading').length;
+    maxParked = Math.max(maxParked, s.trucks.filter((t) => t.holding === 'crusher' && !t.route).length);
+  }
+  assert.ok(s.crusher.received > received && tippedAfter > 0, 'trucks still tip while others wait in the holding area');
+  assert.ok(maxParked >= 1);
+  s = reopen(s, { 'crusher-approach': { open: true }, 'ring-east': { open: true } });
+  for (let i = 0; i < 900; i++) { s = step(s); assertInvariants(s); }
+  assert.equal(s.trucks.filter((t) => t.holding === 'crusher' && !t.route).length, 0, 'parked trucks leave once a road opens');
+
+  // Close both face roads: a loaded truck waits loaded in the face's holding area and leaves when the road reopens.
+  let f = advance(createRun(defaultConfig), 1300);
+  f = reopen(f, { 'north-access': { open: false }, 'west-access': { open: false } });
+  let loadedParked: SimTruck | undefined;
+  for (let i = 0; i < 900; i++) { f = step(f); assertInvariants(f); loadedParked ??= f.trucks.find((t) => t.phase === 'hauling' && !t.route && t.payload > 0 && isServicePoint(t.holding)); }
+  assert.ok(loadedParked, 'a loaded truck with no road out waits in the holding area, freeing the loading bay');
+  f = reopen(f, { 'north-access': { open: true }, 'west-access': { open: true } });
+  for (let i = 0; i < 600; i++) { f = step(f); assertInvariants(f); }
+  assert.ok(f.trucks.every((t) => !(t.phase === 'hauling' && !t.route)), 'loaded trucks left the holding areas');
+});
+
+test('fleet changes are compared truck by truck, so swapping two trucks’ models is a change', () => {
+  const swapped = config({ trucks: withTrucks((t) => t.id === 'T-02' ? { model: '730' } : t.id === 'T-05' ? { model: '745' } : {}) });
+  const diff = diffConfig(defaultConfig, swapped);
+  assert.deepEqual(diff.map((d) => [d.label, d.from, d.to, d.structural]), [['T-02 model', 'Cat 745', 'Cat 730', true], ['T-05 model', 'Cat 730', 'Cat 745', true]]);
+  assert.throws(() => applyConfig(createRun(defaultConfig), swapped), /new run/);
+  const added = diffConfig(defaultConfig, config({ trucks: [...defaultConfig.trucks, { ...defaultConfig.trucks[0], id: 'T-06' }] }));
+  assert.ok(added.some((d) => d.label === 'T-06' && d.to === 'Cat 745 at North pit' && d.structural));
+  const removed = diffConfig(defaultConfig, config({ trucks: defaultConfig.trucks.filter((t) => t.id !== 'T-03') }));
+  assert.ok(removed.some((d) => d.label === 'T-03' && d.to === 'removed' && d.structural));
+  const reordered = diffConfig(defaultConfig, config({ trucks: [...defaultConfig.trucks].reverse() }));
+  assert.ok(reordered.some((d) => d.key === 'trucks.order' && d.structural));
 });

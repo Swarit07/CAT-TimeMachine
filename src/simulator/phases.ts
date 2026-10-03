@@ -41,7 +41,7 @@ export function truckTask(t: SimTruck, state?: SimState) {
     : t.phase === 'loading' ? `${load || 'Loading'} at ${where}`
       : t.phase === 'returning' && t.destination === 'ready' ? 'To the service bay'
         : t.phase === 'returning' || t.phase === 'approaching' ? `Empty to ${where}`
-          : `At ${nodes[t.node].label}`;
+          : t.holding && !t.route ? `In the ${nodes[t.node].label} holding area` : `At ${nodes[t.node].label}`;
   const service = t.service === 'due' && t.destination !== 'ready' ? ' · service due' : '';
   return t.wait && t.wait !== 'loader' && t.wait !== 'unload' ? `${base} · ${waitLabels[t.wait]}${service}` : base + service;
 }

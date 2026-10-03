@@ -6,7 +6,7 @@ import { GRADING, SOFT_SPOT } from '../simulator/equipment';
 import type { SurfaceId } from '../simulator/equipment';
 import type { SimConfig } from '../simulator/model';
 import type { Motion } from '../simulator/useSimulator';
-import { elevationAlong, nodes, segmentById, segments, segmentTable } from '../simulator/site';
+import { elevationAlong, holdingPad, nodes, segmentById, segments, segmentTable, servicePoints, tipPoints } from '../simulator/site';
 import type { SegmentId } from '../simulator/site';
 import { grainTexture, noise2, PartBuilder, roadTexture, seeded } from './geometry';
 import type { Anchors } from './Machines';
@@ -32,13 +32,15 @@ export function faceDirection(id: 'north' | 'west') {
 const roadY = (id: SegmentId, length: number, d: number) => elevationAlong(id, length, d);
 
 /** Plant layout relative to the crusher node: tipping hopper, crusher house, conveyor, and product stockpile. */
-export const CRUSHER_HOPPER = { x: nodes.crusher.x + 22, z: nodes.crusher.z };
+export const CRUSHER_HOPPER = tipPoints.crusher;
 export const PRODUCT_PILE = { x: nodes.crusher.x + 95, z: nodes.crusher.z + 70 };
-export const WASTE_PILE = { x: nodes.waste.x + 34, z: nodes.waste.z - 30 };
+export const WASTE_PILE = tipPoints.waste;
 /** Level working pads under the plant, stockpiles, and site compound, at the elevation of the node they serve. */
 const PADS = [
   { x: CRUSHER_HOPPER.x + 20, z: CRUSHER_HOPPER.z, r: 45, y: nodes.crusher.y }, { x: PRODUCT_PILE.x, z: PRODUCT_PILE.z, r: 60, y: nodes.crusher.y },
   { x: WASTE_PILE.x, z: WASTE_PILE.z, r: 75, y: nodes.waste.y }, { x: nodes.ready.x + 40, z: nodes.ready.z + 45, r: 60, y: nodes.ready.y },
+  // Holding areas beside each service point, where trucks that cannot leave park off the road.
+  ...servicePoints.map(holdingPad),
 ];
 /** Declared, illustrative stockpile geometry assumptions. */
 export const BULK_DENSITY = 1.6;
@@ -139,7 +141,9 @@ const Ground = memo(function Ground({ roads, seed, motionRef }: { roads: Shape; 
     for (const seg of segments) mean += to.roads[seg.id].wetness / segments.length;
     material.current.color.setScalar(1 - mean * 0.18);
   });
-  useEffect(() => () => { geometry.dispose(); grain.dispose(); }, [geometry, grain]);
+  // Each resource is released with its own dependencies: a road-length change rebuilds the geometry but keeps the texture.
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  useEffect(() => () => grain.dispose(), [grain]);
   const bounds = siteBounds();
   return <group>
     <mesh geometry={geometry} receiveShadow><meshStandardMaterial ref={material} map={grain} vertexColors roughness={0.97} metalness={0} /></mesh>

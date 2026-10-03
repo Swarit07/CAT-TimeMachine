@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, BookmarkPlus, Check, Copy, History, Info, Pencil, Play, Sparkles, Trash2, X } from 'lucide-react';
 import { metrics } from '../engine';
-import { duration, rainTotal, routingLabels, simClock } from '../model';
+import { duration, ENGINE_VERSION, rainTotal, routingLabels, simClock } from '../model';
 import type { SimConfig, SimState } from '../model';
 import { stateAt } from '../recording';
 import { MAX_RUNS } from '../storage';
@@ -148,6 +148,7 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
         const match = conditionMatches(config, live.config);
         const isOpen = memory?.id === run.id && mode === 'memory';
         const isBaseline = baselineId === run.id;
+        const current = run.engine === ENGINE_VERSION;
         const s = run.summary;
         return <li key={run.id} className={`run ${isOpen ? 'is-open' : ''} ${isBaseline ? 'is-baseline' : ''}`}>
           <div className="run-top">
@@ -162,6 +163,7 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
             <span className={match.routing ? 'tag match' : 'tag'}>{routingLabels[config.routing]}</span>
             <span className={match.rain ? 'tag match' : 'tag'}>{rainTotal(config.rain) ? `Rain ${Number(rainTotal(config.rain).toFixed(1))} mm` : 'Dry'}</span>
             {s.interventions > 0 && <span className="tag">{s.interventions} intervention{s.interventions > 1 ? 's' : ''}</span>}
+            {!current && <span className="tag warn" title="Saved by an earlier version of the simulation engine. Its saved summary and events are kept unchanged, but replaying it with this engine would not reproduce what was saved.">Earlier engine · summary only</span>}
           </div>
           <div className="run-stats">
             <div><strong>{fmt(s.processed)}</strong><small>/ {fmt(s.target)} t</small></div>
@@ -171,8 +173,8 @@ export const MemoryPanel = memo(function MemoryPanel({ stored, legacy, live, fra
             <Sparkline className="run-spark" values={run.series.map((p) => p[1])} max={s.target} width={260} height={34} />
           </div>
           <div className="run-actions">
-            {isOpen ? <button className="btn small primary" onClick={onClose}><X size={13} />Close</button> : <button className="btn small primary" onClick={() => onOpen(run.id)}><Play size={13} />Replay</button>}
-            <button className={`btn small ${isBaseline ? 'is-on' : 'quiet'}`} aria-pressed={isBaseline} onClick={() => onBaseline(isBaseline ? null : run.id)}><ArrowLeftRight size={13} />{isBaseline ? 'Comparing' : 'Compare'}</button>
+            {isOpen ? <button className="btn small primary" onClick={onClose}><X size={13} />Close</button> : <button className="btn small primary" disabled={!current} title={current ? undefined : 'Saved by an earlier engine; only its summary is available.'} onClick={() => onOpen(run.id)}><Play size={13} />Replay</button>}
+            <button className={`btn small ${isBaseline ? 'is-on' : 'quiet'}`} aria-pressed={isBaseline} disabled={!current && !isBaseline} title={current ? undefined : 'Saved by an earlier engine; it can’t be replayed for comparison.'} onClick={() => onBaseline(isBaseline ? null : run.id)}><ArrowLeftRight size={13} />{isBaseline ? 'Comparing' : 'Compare'}</button>
             <button className="btn small quiet" onClick={() => onUseConditions(run.config, run.name)} title="Load this memory's starting settings into the editor"><Copy size={13} />Reuse</button>
             <button className="icon-btn danger" aria-label={`Delete ${run.name}`} onClick={() => onRemove(run)}><Trash2 size={14} /></button>
           </div>

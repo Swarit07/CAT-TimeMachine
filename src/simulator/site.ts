@@ -55,6 +55,69 @@ export const segmentById = Object.fromEntries(segments.map((s) => [s.id, s])) as
 export const loaderIds: LoaderId[] = ['north', 'west'];
 export const segmentIds = segments.map((s) => s.id);
 
+/** Places where trucks are loaded or tip. Each has bays, entered one truck per bay, and a holding area beside it. */
+export type ServicePoint = LoaderId | 'crusher' | 'waste';
+export const servicePoints: ServicePoint[] = ['north', 'west', 'crusher', 'waste'];
+export const isServicePoint = (n: NodeId | null): n is ServicePoint => n === 'north' || n === 'west' || n === 'crusher' || n === 'waste';
+/** Places at the end of a single road: a truck turns around there, so it passes through the bay area. */
+export const isDeadEnd = (n: NodeId) => n === 'north' || n === 'west' || n === 'waste' || n === 'ready';
+/** The road that serves a loading face, leaving the face in its forward direction. */
+export const accessRoad: Record<LoaderId, SegmentId> = { north: 'north-access', west: 'west-access' };
+
+/** A truck's standing position off the road. Heading uses the same convention as pointOnLeg (forward = sin, cos). */
+export interface Stand { x: number; z: number; y: number; heading: number }
+const unit = (x: number, z: number) => { const l = Math.hypot(x, z); return { x: x / l, z: z / l }; };
+/** Where tipping trucks reverse to: the crusher hopper and the dump edge. Shared with the scene's plant and stockpile. */
+export const tipPoints = { crusher: { x: nodes.crusher.x + 22, z: nodes.crusher.z }, waste: { x: nodes.waste.x + 34, z: nodes.waste.z - 30 } };
+const toDump = unit(tipPoints.waste.x - nodes.waste.x, tipPoints.waste.z - nodes.waste.z);
+/** Side-by-side spacing of the two dump bays, metres. */
+export const DUMP_BAY_SPACING = 11;
+
+/**
+ * Bays, in plan. Illustrative layout, not a surveyed site. The crusher pocket sits in front of the hopper, clear of
+ * traffic turning at the plant; the dump has bays side by side; a face's loading position is the end of its road,
+ * facing out (the truck reverses in), so loaders are handled by the engine from the road geometry.
+ */
+export function bayStand(node: 'crusher' | 'waste', slot: number): Stand {
+  if (node === 'crusher') return { x: nodes.crusher.x + 12, z: nodes.crusher.z, y: nodes.crusher.y, heading: -Math.PI / 2 };
+  const side = (slot - 0.5) * DUMP_BAY_SPACING;
+  return { x: nodes.waste.x + toDump.x * 10 - toDump.z * side, z: nodes.waste.z + toDump.z * 10 + toDump.x * side, y: nodes.waste.y, heading: Math.atan2(-toDump.x, -toDump.z) };
+}
+
+/**
+ * Holding areas: two rows of five parking slots, one per truck index, in the direction `angle` (radians, same
+ * convention as headings) from the service point. Placed at least 24 m clear of every road at any configurable
+ * length. Parked trucks face the service point so they can pull straight out.
+ */
+const holdingAreas: Record<ServicePoint, { angle: number; distance: number }> = {
+  north: { angle: Math.PI * 2 / 3, distance: 36 }, west: { angle: Math.PI / 3, distance: 36 },
+  crusher: { angle: Math.PI / 9, distance: 36 }, waste: { angle: Math.PI * 7 / 6, distance: 30 },
+};
+export const HOLDING_SPACING = 9, HOLDING_ROW_GAP = 14;
+export function holdingSlot(node: ServicePoint, index: number): Stand {
+  const n = nodes[node], area = holdingAreas[node];
+  const out = { x: Math.sin(area.angle), z: Math.cos(area.angle) }, across = { x: -out.z, z: out.x };
+  const col = (index % 5) - 2, row = Math.floor(index / 5) % 2;
+  const d = area.distance + row * HOLDING_ROW_GAP;
+  return { x: n.x + out.x * d + across.x * col * HOLDING_SPACING, z: n.z + out.z * d + across.z * col * HOLDING_SPACING, y: n.y, heading: area.angle + Math.PI };
+}
+/** Level ground under a holding area, for the terrain. */
+export function holdingPad(node: ServicePoint) {
+  const n = nodes[node], area = holdingAreas[node], d = area.distance + HOLDING_ROW_GAP / 2;
+  return { x: n.x + Math.sin(area.angle) * d, z: n.z + Math.cos(area.angle) * d, r: 2 * HOLDING_SPACING + 8, y: n.y };
+}
+
+/** Ready-line parking, one slot per truck index. */
+export function readySlot(index: number): Stand {
+  const n = nodes.ready;
+  return { x: n.x - 30 + (index % 5) * 15, z: n.z + 22 + Math.floor(index / 5) * 16, y: n.y, heading: Math.PI * 0.9 };
+}
+/** Service bay: two places under the shelter, then a row beside it. `rank` is the truck's place among those in service. */
+export function serviceSlot(rank: number): Stand {
+  const n = nodes.ready;
+  return { x: n.x + 52 + ((rank % 2) - 0.5) * 9, z: n.z + 22 + Math.floor(rank / 2) * 14, y: n.y, heading: Math.PI * 0.5 };
+}
+
 export function chord(seg: SegmentSpec) {
   const a = nodes[seg.from], b = nodes[seg.to];
   return Math.hypot(b.x - a.x, b.z - a.z);

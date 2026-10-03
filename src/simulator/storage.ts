@@ -1,5 +1,5 @@
-import { metrics, wettest } from './engine.ts';
-import { ENGINE_VERSION, validateConfig } from './model.ts';
+import { clip, metrics, wettest } from './engine.ts';
+import { ENGINE_VERSION, EVENT_LIMITS, validateConfig } from './model.ts';
 import type { JobStatus, SimConfig, SimEvent, SimState } from './model.ts';
 import { replay, stateAt } from './recording.ts';
 import type { Action, Recording } from './recording.ts';
@@ -117,9 +117,14 @@ export const memoryFrame = (run: SavedRun, time: number) => stateAt(run.recordin
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isString = (value: unknown, max = 500): value is string => typeof value === 'string' && value.length <= max;
 
-function validEvent(value: unknown): value is SimEvent {
+/**
+ * A saved event, held to the same limits the engine writes to. Longer text comes only from earlier builds, which
+ * wrote unbounded change lists; it is shortened rather than discarding the whole memory.
+ */
+function readEvent(value: unknown): SimEvent | null {
   const e = value as SimEvent;
-  return !!e && typeof e === 'object' && isString(e.id, 40) && isNumber(e.time) && eventKinds.includes(e.kind) && isString(e.title, 160) && isString(e.detail, 800);
+  if (!e || typeof e !== 'object' || !isString(e.id, 40) || !isNumber(e.time) || !eventKinds.includes(e.kind) || typeof e.title !== 'string' || typeof e.detail !== 'string') return null;
+  return { id: e.id, time: e.time, kind: e.kind, title: clip(e.title, EVENT_LIMITS.title), detail: clip(e.detail, EVENT_LIMITS.detail) };
 }
 
 function validAction(value: unknown): Action | null {
@@ -142,12 +147,14 @@ export function validateStoredRun(value: unknown): StoredRun | null {
     const actions = run.actions.map(validAction);
     if (actions.some((a) => a === null)) return null;
     for (let i = 1; i < actions.length; i++) if (actions[i]!.at < actions[i - 1]!.at) return null;
-    if (!Array.isArray(run.events) || run.events.length > 600 || !run.events.every(validEvent)) return null;
+    if (!Array.isArray(run.events) || run.events.length > 600) return null;
+    const events = run.events.map(readEvent);
+    if (events.some((e) => e === null)) return null;
     if (!Array.isArray(run.series) || run.series.length > 2000 || !run.series.every((p) => Array.isArray(p) && p.length === 4 && p.every(isNumber))) return null;
     const s = run.summary;
     if (!s || typeof s !== 'object' || !statuses.includes(s.status) || !['duration', 'processed', 'target', 'delivered', 'waste', 'cycles', 'notes', 'interventions', 'fleetSize'].every((k) => isNumber((s as unknown as Record<string, unknown>)[k]))) return null;
     if (s.duration < 1 || s.duration > 36000) return null;
-    return { ...run, config, actions: actions as Action[] };
+    return { ...run, config, actions: actions as Action[], events: events as SimEvent[] };
   } catch {
     return null;
   }
@@ -165,9 +172,12 @@ export function loadRuns(): StoredRun[] {
   }
 }
 
+/** Saves memories. Anything the reader would reject is refused here, so a save that succeeds is a memory that reloads. */
 export function persistRuns(runs: StoredRun[]) {
-  write(RUNS_KEY, JSON.stringify(runs.slice(0, MAX_RUNS)));
-  return runs.slice(0, MAX_RUNS);
+  const kept = runs.slice(0, MAX_RUNS);
+  if (kept.some((run) => validateStoredRun(run) === null)) throw new StorageError('This memory could not be saved in a form that reloads. Nothing was changed.');
+  write(RUNS_KEY, JSON.stringify(kept));
+  return kept;
 }
 
 /** Summaries of memories saved by earlier models. Their stored data is left exactly as it was. */
