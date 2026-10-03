@@ -1,6 +1,6 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Activity, AlertTriangle, Clock, Crosshair, CloudRain, Flag, Gauge, GitBranch, History, Mountain, Pickaxe, Route, ScanEye, Sun, Tag, X } from 'lucide-react';
+import { Activity, AlertTriangle, Clock, Crosshair, CloudRain, Flag, Gauge, GitBranch, History, Mountain, Pickaxe, Route, ScanEye, SlidersHorizontal, Sun, Tag, X } from 'lucide-react';
 import { metrics, modelOf } from '../engine';
 import { stateAt } from '../recording';
 import { duration, simClock } from '../model';
@@ -95,6 +95,17 @@ interface HudProps {
 export const StageHud = memo(function StageHud({ frame, mode, liveTime, memoryName, selected, follow, view, labels, economy, showStats, stats, onView, onLabels, onEconomy, onStats, onFollow, onSelect, onReturnLive, onBranch }: HudProps) {
   const truck = frame.trucks.find((t) => t.id === selected);
   const blocked = frame.trucks.filter((t) => t.wait === 'no-route' || t.wait === 'no-material').length;
+  // On a phone the view controls fold behind one button so they never cover the site; elsewhere they are always shown.
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolbar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const away = (event: PointerEvent) => { if (!toolbar.current?.contains(event.target as Node)) setToolsOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setToolsOpen(false); };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape); };
+  }, [toolsOpen]);
   return <>
     {mode === 'live' && frame.status !== 'running' && <div className={`mode-banner outcome ${frame.status}`} role="status">
       <Flag size={15} /><span><strong>{outcomeText(frame)}</strong> · save it to memory, or rewind and branch to test a different decision</span>
@@ -111,14 +122,17 @@ export const StageHud = memo(function StageHud({ frame, mode, liveTime, memoryNa
       <button className="btn small quiet" onClick={onReturnLive}>{mode === 'memory' ? 'Close memory' : 'Return to live'}</button>
     </div>}
 
-    <div className="toolbar" role="toolbar" aria-label="3D view">
+    <div className={`toolbar ${toolsOpen ? 'is-open' : ''}`} ref={toolbar}>
+      <button className="tools-toggle" aria-expanded={toolsOpen} aria-controls="scene-tools" aria-label="Camera and display" onClick={() => setToolsOpen((open) => !open)}><SlidersHorizontal size={16} /></button>
+      <div className="tool-groups" id="scene-tools" role="toolbar" aria-label="3D view">
       <div className="tool-group">
-        {views.map((v) => { const Icon = v.icon; return <button key={v.id} className={view === v.id && !follow ? 'is-on' : ''} aria-pressed={view === v.id && !follow} onClick={() => onView(v.id)} aria-label={v.label} aria-keyshortcuts={v.key} data-tip={`${v.label} · ${v.key}`}><Icon size={17} /></button>; })}
+        {views.map((v) => { const Icon = v.icon; return <button key={v.id} className={view === v.id && !follow ? 'is-on' : ''} aria-pressed={view === v.id && !follow} onClick={() => { onView(v.id); setToolsOpen(false); }} aria-label={v.label} aria-keyshortcuts={v.key} data-tip={`${v.label} · ${v.key}`}><Icon size={17} /></button>; })}
       </div>
       <div className="tool-group">
         <button className={labels ? 'is-on' : ''} aria-pressed={labels} onClick={onLabels} aria-label="Show labels" data-tip="Labels · L"><Tag size={16} /></button>
         <button className={economy ? 'is-on' : ''} aria-pressed={economy} onClick={onEconomy} aria-label="Performance mode" data-tip={economy ? 'Performance mode on' : 'Performance mode'}><Gauge size={16} /></button>
         <button className={showStats ? 'is-on' : ''} aria-pressed={showStats} onClick={onStats} aria-label="Show rendering stats" data-tip="Rendering stats"><Activity size={16} /></button>
+      </div>
       </div>
     </div>
 

@@ -134,7 +134,9 @@
 .kpi.weather > strong { font-size: 21px; color: #cfe7f5; }
 .wet-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: var(--wet); background: linear-gradient(90deg, #5b9ec4, var(--blue)); transition: width .4s var(--ease); }
 
-.toolbar { position: absolute; top: 14px; right: 14px; z-index: 6; display: flex; flex-direction: column; gap: 8px; }
+.toolbar { position: absolute; top: 14px; right: 14px; z-index: 6; }
+.tool-groups { display: flex; flex-direction: column; gap: 8px; }
+.tools-toggle { display: none; }
 .tool-group { display: flex; flex-direction: column; padding: 4px; gap: 2px; border-radius: 13px; background: var(--glass); border: 1px solid var(--glass-line); backdrop-filter: blur(14px); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
 .tool-group button { position: relative; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; border: 0; background: transparent; color: var(--text-2); transition: background .15s, color .15s; }
 .tool-group button:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
@@ -541,10 +543,17 @@
   .app { height: auto; min-height: 100svh; overflow: visible; grid-template-rows: 56px 62svh auto auto; font-size: 14px; }
   .topbar { position: sticky; top: 0; gap: 10px; padding: 0 12px; }
   .brand small, .sim-badge { display: none; }
-  .kpis { top: 10px; left: 10px; right: 58px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+  .kpis { top: 10px; left: 10px; right: 56px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
   .kpi { min-width: 108px; flex: none; }
+  /* The view controls fold behind one button, so the right edge of the site stays visible. */
   .toolbar { top: 10px; right: 10px; }
-  .tool-group button { width: 34px; height: 34px; }
+  .tools-toggle { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--glass-line); background: var(--glass); color: var(--text-2); backdrop-filter: blur(14px); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
+  .toolbar.is-open .tools-toggle { background: var(--amber-soft); color: var(--amber-2); }
+  .tool-groups { display: none; position: absolute; top: 46px; right: 0; flex-direction: row; gap: 6px; }
+  .toolbar.is-open .tool-groups { display: flex; }
+  .tool-group { flex-direction: row; }
+  .tool-group button { width: 38px; height: 38px; }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after { display: none; }
   .machine-card { top: auto; bottom: 64px; right: 10px; left: 10px; width: auto; }
   .guide { left: 10px; right: 10px; width: auto; bottom: 12px; }
   .guide:not(.is-open) { right: auto; }

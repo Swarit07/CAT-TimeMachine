@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addNote, advance, applyConfig, BAYS, capAt, createRun, densityOf, GAP, gradingBlocked, isTravelling, LANE, legEnd, materialBalance, metrics, startGrading, step, truckPose } from './engine.ts';
+import { addNote, advance, applyConfig, BAYS, capAt, createRun, densityOf, drawnOutline, drawnPose, GAP, gradingBlocked, isTravelling, legEnd, materialBalance, MAX_TILT, metrics, modelOf, startGrading, step, truckPose } from './engine.ts';
 import { fuelRate, GRADING, loadPlan, SOFT_SPOT, speedCap, truckModels } from './equipment.ts';
-import { cloneConfig, defaultConfig, diffConfig, presets, shiftSeconds } from './model.ts';
+import { cloneConfig, defaultConfig, diffConfig, presets, shiftSeconds, truckId } from './model.ts';
 import type { FaceSpec, SimConfig, SimState, SimTruck, TruckSpec } from './model.ts';
-import { findRoute, isDeadEnd, isServicePoint, lengthLimits, nodes, segmentById, segments, segmentTable, servicePoints } from './site.ts';
-import type { LoaderId, SegmentId } from './site.ts';
+import { CLEARANCE, findRoute, gapBetween, lanePose, lengthLimits, nodes, outline, roadsAt, segmentById, segments, segmentTable, servicePoints, STAND_BLEND, TRUCK_BODY, zones } from './site.ts';
+import type { LoaderId, NodeId, SegmentId, StandArea } from './site.ts';
 import { parseScenario } from './storage.ts';
 
 const config = (patch: Partial<SimConfig> = {}): SimConfig => ({ ...cloneConfig(defaultConfig), ...patch });
@@ -20,8 +20,32 @@ const withFaces = (patch: Partial<Record<LoaderId, Partial<FaceSpec>>>) => {
   return faces;
 };
 const withTrucks = (update: (t: TruckSpec) => Partial<TruckSpec>, base = defaultConfig) => base.trucks.map((t) => ({ ...t, ...update(t) }));
+/** Ten trucks, both models, both faces. */
+const tenTrucks = (): TruckSpec[] => Array.from({ length: 10 }, (_, i) => ({ id: truckId(i + 1), model: i % 3 === 2 ? '730' : '745', face: i % 2 ? 'west' : 'north', availableFrom: 0, serviceAt: i === 3 ? 120 : null, serviceMinutes: 45 }));
 const finish = (state: SimState) => { let s = state; while (s.status === 'running') s = step(s); return s; };
 const storm = presets.find((p) => p.id === 'wet')!.config;
+
+/** Clear distance between two trucks' bodies as the scene draws them; negative when they overlap. */
+const bodyGap = (s: SimState, a: SimTruck, b: SimTruck) => gapBetween(drawnOutline(a, drawnPose(a, s)), drawnOutline(b, drawnPose(b, s)));
+/** The same, as the scene draws them `k` of the way from second `p` to second `s` (it blends neighbouring seconds). */
+function bodyGapBetween(p: SimState, s: SimState, i: number, j: number, k: number) {
+  const at = (index: number) => {
+    const b = drawnPose(s.trucks[index], s), a = drawnPose(p.trucks[index], p);
+    const w = Math.hypot(b.x - a.x, b.z - a.z) < 40 ? k : 1;
+    const d = ((b.heading - a.heading) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
+    return drawnOutline(s.trucks[index], { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w, heading: a.heading + d * w, tilt: a.tilt + (b.tilt - a.tilt) * w });
+  };
+  return gapBetween(at(i), at(j));
+}
+/** Moving inside `node`'s zone: past a stop line toward it, or not yet out of it on the way out. Stands are not moving. */
+function movingIn(s: SimState, t: SimTruck, node: NodeId) {
+  const leg = t.route?.[t.leg];
+  if (!leg) return false;
+  const length = s.config.roads[leg.seg].length, depth = zones(s.config.roads)[node][leg.seg];
+  if (depth === undefined) return false;
+  if (legEnd(leg) === node) return t.offset > length - depth + 1e-6 && !(legEnd(leg) === t.destination && !isTravelling(t) && t.offset >= length - 0.5);
+  return t.offset < depth - 1e-6;
+}
 
 /** Every physical and accounting rule the model promises, checked for one second. */
 function assertInvariants(s: SimState) {
@@ -54,29 +78,25 @@ function assertInvariants(s: SimState) {
   }
   const onCut = s.trucks.filter((t) => isTravelling(t) && t.route![t.leg].seg === 'narrow-cut');
   assert.ok(new Set(onCut.map((t) => t.route![t.leg].dir)).size <= 1, `narrow cut is one direction at a time at ${s.time}`);
-  // Bays: one truck per bay, held by every truck being served and by every truck standing in a bay area.
-  const inBayArea = (t: SimTruck) => {
-    const leg = t.route?.[t.leg];
-    if (!leg) return null;
-    const node = legEnd(leg);
-    return isServicePoint(node) && (node === t.destination || isDeadEnd(node) || t.bay?.node === node) && t.offset > c.roads[leg.seg].length - GAP + 1e-6 ? node : null;
-  };
-  for (const node of servicePoints) {
+  // Bays: one truck per bay, held by every truck being served and by every truck standing at a service point.
+  for (const node of [...servicePoints, 'ready'] as StandArea[]) {
     const holders = s.trucks.filter((t) => t.bay?.node === node);
     assert.ok(holders.length <= BAYS[node], `${node} has at most ${BAYS[node]} bay(s) at ${s.time}`);
     assert.equal(new Set(holders.map((t) => t.bay!.slot)).size, holders.length, `${node} bays are distinct at ${s.time}`);
     assert.ok(holders.every((t) => t.bay!.slot < BAYS[node]));
   }
   for (const t of s.trucks) {
-    assert.ok(!(t.bay && t.holding), `${t.id} is never in a bay and a holding area at once`);
     if (t.phase === 'loading' || t.phase === 'unloading') assert.equal(t.bay?.node, t.destination, `${t.id} is served only in its bay at ${s.time}`);
-    const area = inBayArea(t);
-    if (area) assert.equal(t.bay?.node, area, `${t.id} stands in the ${area} bay area only while holding a bay there, at ${s.time}`);
-    if (t.holding && !t.route) assert.equal(t.node, t.holding, `${t.id} parks in its own holding area`);
+    if (!t.route && t.node !== 'ready') assert.equal(t.bay?.node, t.node, `${t.id} stands in a bay at ${nodes[t.node].label} at ${s.time}`);
   }
-  // Following distance on the road, for every truck not standing in a bay.
+  // Zones: inside each node's zone, at most one truck moves at a time.
+  for (const node of Object.keys(nodes) as NodeId[]) {
+    const moving = s.trucks.filter((t) => movingIn(s, t, node));
+    assert.ok(moving.length <= 1, `${moving.map((t) => t.id).join(', ')} move in the ${node} zone together at ${s.time}`);
+  }
+  // Following distance on the road, for every truck travelling or queued there.
   const groups = new Map<string, number[]>();
-  for (const t of s.trucks) if (t.route && t.route[t.leg] && !inBayArea(t)) {
+  for (const t of s.trucks) if (t.route && t.route[t.leg] && (isTravelling(t) || t.phase === 'approaching' || t.phase === 'waiting-unload') && !(t.offset >= c.roads[t.route[t.leg].seg].length - 0.5 && !isTravelling(t))) {
     const key = `${t.route[t.leg].seg}:${t.route[t.leg].dir}`;
     groups.set(key, [...(groups.get(key) ?? []), t.offset]);
   }
@@ -84,15 +104,10 @@ function assertInvariants(s: SimState) {
     offsets.sort((a, b) => a - b);
     for (let i = 1; i < offsets.length; i++) assert.ok(offsets[i] - offsets[i - 1] >= GAP - 1e-6, `following distance on ${key} at ${s.time}`);
   }
-  // Physical space, from the pose the scene draws: nobody shares a bay, a holding slot, the ready line, or a queue at a
-  // service point. Trucks passing in opposite lanes are two lane offsets apart.
-  const poses = s.trucks.map((t) => ({ t, p: truckPose(t, c, s.trucks) }));
-  const nearService = (p: { x: number; z: number }) => servicePoints.some((n) => Math.hypot(nodes[n].x - p.x, nodes[n].z - p.z) < 70) || Math.hypot(nodes.ready.x - p.x, nodes.ready.z - p.z) < 90;
-  for (let i = 0; i < poses.length; i++) for (let j = i + 1; j < poses.length; j++) {
-    const a = poses[i], b = poses[j];
-    if ((a.t.speed > 0.1 && b.t.speed > 0.1) || (!nearService(a.p) && !nearService(b.p))) continue;
-    const d = Math.hypot(a.p.x - b.p.x, a.p.z - b.p.z);
-    assert.ok(d >= 2 * LANE - 0.05, `${a.t.id} and ${b.t.id} are ${d.toFixed(1)} m apart at ${s.time}`);
+  // Physical space: no two truck bodies, as drawn (wheels, frame, dump-body canopy, a raised body), ever touch.
+  for (let i = 0; i < s.trucks.length; i++) for (let j = i + 1; j < s.trucks.length; j++) {
+    const gap = bodyGap(s, s.trucks[i], s.trucks[j]);
+    assert.ok(gap > 0.1, `${s.trucks[i].id} and ${s.trucks[j].id} bodies are ${gap.toFixed(2)} m apart at ${s.time}`);
   }
 }
 
@@ -325,7 +340,7 @@ test('adding trucks cannot raise processing above crusher capacity', () => {
 test('loaders strip unsuitable material to the waste dump before ore', () => {
   let s = createRun(defaultConfig);
   let firstWestOre = -1, wasteDoneAt = -1;
-  while (s.time < 6000 && s.status === 'running') {
+  while (s.time < 8000 && s.status === 'running') {
     s = step(s);
     const west = s.trucks.find((t) => t.phase === 'loading' && t.destination === 'west');
     if (west?.material === 'ore' && firstWestOre < 0) firstWestOre = s.time;
@@ -435,61 +450,191 @@ test('the single-lane cut admits one direction at a time when stranded trucks re
   }
 });
 
-test('a truck keeps its bay until it pulls clear, and a truck with no work waits in a holding area', () => {
+test('a truck keeps its bay until it pulls clear, and trucks with no work park on the ready line', () => {
   // Independent QA reproduction: one small North pit and nothing at West. Trucks run out of work at the crusher.
   let s = createRun(config({ faces: withFaces({ north: { ore: 100 }, west: { ore: 0, waste: 0 } }) }));
-  let parked = 0;
   while (s.status === 'running') {
     s = step(s);
     assertInvariants(s);
-    parked = Math.max(parked, s.trucks.filter((t) => t.holding === 'crusher' && !t.route).length);
-    if (s.time === 840) {
-      const [a, b] = ['T-02', 'T-03'].map((id) => truckPose(s.trucks.find((t) => t.id === id)!, s.config, s.trucks));
-      assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 8, 'the trucks QA found sharing one pose are apart');
-    }
+    if (s.time === 840) assert.ok(bodyGap(s, s.trucks[1], s.trucks[2]) > 1, 'the trucks QA found sharing one pose are apart');
   }
   assert.equal(s.status, 'exhausted');
-  assert.ok(parked >= 2, 'trucks with nothing to load wait in the crusher holding area, not in the pocket');
+  assert.ok(Math.abs(s.crusher.processed + s.crusher.buffer - 100) < 1e-9, 'all 100 t reached the crusher');
 });
 
-test('when faces run out, trucks park in holding areas without overlapping', () => {
+test('when faces run out without reassignment, trucks drive back to their own places on the ready line', () => {
   let s = createRun(config({ reassign: false, faces: withFaces({ north: { ore: 600 } }) }));
   for (let i = 0; i < 5400; i++) { s = step(s); assertInvariants(s); }
-  // North pit trucks wait where they were when they ran out of work: beside the empty face, or beside the crusher after their last load.
-  const parked = s.trucks.filter((t) => t.wait === 'no-material' && !t.route);
-  assert.equal(parked.length, 3);
-  assert.ok(parked.some((t) => t.holding === 'north') && parked.some((t) => t.holding === 'crusher'));
+  const parked = s.trucks.filter((t) => t.wait === 'no-material');
+  assert.equal(parked.length, 3, 'every North pit truck has stopped for lack of material');
+  assert.ok(parked.every((t) => t.node === 'ready' && !t.route && !t.bay), 'they park in their own places, holding no bay');
   assert.ok(s.events.some((e) => e.title === 'North pit face exhausted'));
 });
 
-test('blocked exits: a truck that cannot leave moves aside, others are still served, and it leaves when a road opens', () => {
-  // Close both roads out of the crusher. Trucks already on them still arrive and tip, then cannot leave.
-  let s = advance(createRun(defaultConfig), 1500);
+test('blocked exits: a truck that cannot leave waits in its bay, others wait at the entrance, and all resume when a road opens', () => {
+  // Close both roads out of the crusher while one truck tips and another is on its way in: the one in the pocket
+  // cannot leave, and the one arriving can still reach the entrance.
+  let s = createRun(defaultConfig);
+  const inbound = (t: SimTruck) => t.phase === 'hauling' && t.destination === 'crusher' && t.route?.[t.leg].seg === 'crusher-approach';
+  while (!(s.trucks.some((t) => t.phase === 'unloading' && t.destination === 'crusher') && s.trucks.some(inbound))) s = step(s);
   s = reopen(s, { 'crusher-approach': { open: false }, 'ring-east': { open: false } });
-  let tippedAfter = 0, maxParked = 0;
-  const received = s.crusher.received;
+  let stuck = 0, waiting = 0;
   for (let i = 0; i < 1200; i++) {
-    const before = s;
     s = step(s);
     assertInvariants(s);
-    tippedAfter += s.trucks.filter((t) => t.phase === 'unloading' && before.trucks[t.index].phase !== 'unloading').length;
-    maxParked = Math.max(maxParked, s.trucks.filter((t) => t.holding === 'crusher' && !t.route).length);
+    stuck = Math.max(stuck, s.trucks.filter((t) => t.node === 'crusher' && !t.route && t.wait === 'no-route' && t.bay?.node === 'crusher').length);
+    waiting = Math.max(waiting, s.trucks.filter((t) => t.phase === 'waiting-unload' && t.destination === 'crusher' && !t.bay).length);
   }
-  assert.ok(s.crusher.received > received && tippedAfter > 0, 'trucks still tip while others wait in the holding area');
-  assert.ok(maxParked >= 1);
+  assert.equal(stuck, 1, 'the truck in the pocket waits there, holding it');
+  assert.ok(waiting >= 1, 'loaded trucks wait at the entrance, not in the pocket');
+  const received = s.crusher.received;
   s = reopen(s, { 'crusher-approach': { open: true }, 'ring-east': { open: true } });
   for (let i = 0; i < 900; i++) { s = step(s); assertInvariants(s); }
-  assert.equal(s.trucks.filter((t) => t.holding === 'crusher' && !t.route).length, 0, 'parked trucks leave once a road opens');
+  assert.ok(s.crusher.received > received, 'tipping resumes once a road out opens');
+  assert.ok(s.trucks.every((t) => t.wait !== 'no-route'), 'every truck is moving again');
 
-  // Close both face roads: a loaded truck waits loaded in the face's holding area and leaves when the road reopens.
+  // Close both face roads: a loaded truck waits loaded in its loading bay and leaves when the road reopens.
   let f = advance(createRun(defaultConfig), 1300);
   f = reopen(f, { 'north-access': { open: false }, 'west-access': { open: false } });
-  let loadedParked: SimTruck | undefined;
-  for (let i = 0; i < 900; i++) { f = step(f); assertInvariants(f); loadedParked ??= f.trucks.find((t) => t.phase === 'hauling' && !t.route && t.payload > 0 && isServicePoint(t.holding)); }
-  assert.ok(loadedParked, 'a loaded truck with no road out waits in the holding area, freeing the loading bay');
+  let loadedInBay: SimTruck | undefined;
+  for (let i = 0; i < 900; i++) { f = step(f); assertInvariants(f); loadedInBay ??= f.trucks.find((t) => t.phase === 'hauling' && !t.route && t.payload > 0 && t.bay?.node === t.node); }
+  assert.ok(loadedInBay, 'a loaded truck with no road out waits in its loading bay');
   f = reopen(f, { 'north-access': { open: true }, 'west-access': { open: true } });
   for (let i = 0; i < 600; i++) { f = step(f); assertInvariants(f); }
-  assert.ok(f.trucks.every((t) => !(t.phase === 'hauling' && !t.route)), 'loaded trucks left the holding areas');
+  assert.ok(f.trucks.every((t) => !(t.phase === 'hauling' && !t.route)), 'loaded trucks left once the roads reopened');
+});
+
+test('QA moments: trucks waiting at the pit junction and the cut junction stand clear of each other', () => {
+  // Independent QA found T-01/T-05 0.4 m apart at 2,790 s (Standard) and T-03/T-04 0.1 m apart at 10,913 s (storm).
+  const standard = advance(createRun(defaultConfig), 2790);
+  const wet = advance(createRun(storm), 10913);
+  for (const s of [standard, wet]) for (let i = 0; i < s.trucks.length; i++) for (let j = i + 1; j < s.trucks.length; j++) {
+    assert.ok(bodyGap(s, s.trucks[i], s.trucks[j]) > 0.1, `${s.trucks[i].id}/${s.trucks[j].id} at ${s.time}`);
+  }
+  // Trucks waiting for the cut stop at the junction's stop lines, not in the junction.
+  const z = zones(defaultConfig.roads)['pit-junction'];
+  for (const s of [standard, wet]) for (const t of s.trucks.filter((t) => t.wait === 'cut')) {
+    const leg = t.route![t.leg];
+    assert.ok(s.config.roads[leg.seg].length - t.offset >= (zones(s.config.roads)[legEnd(leg)][leg.seg] ?? 0) - 1e-6, `${t.id} waits at its stop line`);
+  }
+  assert.ok(Object.values(z).every((d) => d! >= 20));
+});
+
+test('all trucks servicing together: two use the service bays, the rest their own ready-line places, never overlapping', () => {
+  // Independent QA reproduction: every truck due at 15 min for 15 min.
+  let s = createRun(config({ trucks: withTrucks(() => ({ serviceAt: 15, serviceMinutes: 15 })) }));
+  let inBays = 0, inPlaces = 0;
+  while (s.status === 'running' && s.time < 4000) {
+    s = step(s);
+    assertInvariants(s);
+    const serviced = s.trucks.filter((t) => t.service === 'in');
+    inBays = Math.max(inBays, serviced.filter((t) => t.bay?.node === 'ready').length);
+    inPlaces = Math.max(inPlaces, serviced.filter((t) => !t.bay).length);
+  }
+  assert.equal(inBays, 2, 'both service bays were used at once');
+  const stall = s.events.find((e) => e.title === 'Operation stalled');
+  assert.ok(!stall || stall.detail === 'Every truck is in scheduled service or not yet on shift.', `a fleet-wide service stall says so: ${stall?.detail}`);
+  assert.ok(inPlaces >= 1, 'with the bays full, a truck is serviced in its own place');
+  const at1500 = advance(createRun(config({ trucks: withTrucks(() => ({ serviceAt: 15, serviceMinutes: 15 })) })), 1500);
+  for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) assert.ok(bodyGap(at1500, at1500.trucks[i], at1500.trucks[j]) > 0.1, `T-0${i + 1}/T-0${j + 1} at 1,500 s`);
+});
+
+test('as drawn between seconds too, no two trucks touch, including ten trucks, closures, and long and short roads', () => {
+  const lengths = (which: 0 | 1) => Object.fromEntries(segments.map((seg) => [seg.id, { ...defaultConfig.roads[seg.id], length: lengthLimits(seg)[which] }])) as SimConfig['roads'];
+  const cases: { name: string; config: SimConfig; at?: [number, Partial<Record<SegmentId, Partial<SimConfig['roads']['narrow-cut']>>>][] }[] = [
+    { name: 'Standard', config: defaultConfig }, { name: 'storm', config: storm },
+    { name: 'ten trucks in the storm', config: { ...cloneConfig(storm), trucks: tenTrucks() } },
+    { name: 'shortest roads, ten trucks', config: config({ roads: lengths(0), trucks: tenTrucks() }) },
+    { name: 'longest roads', config: config({ roads: lengths(1) }) },
+    { name: 'cut and ring closed then cut reopened', config: config({ trucks: tenTrucks() }), at: [[540, { 'narrow-cut': { open: false }, 'ring-south': { open: false } }], [2040, { 'narrow-cut': { open: true } }]] },
+    { name: 'crusher exits closed', config: config({ trucks: tenTrucks() }), at: [[1200, { 'crusher-approach': { open: false }, 'ring-east': { open: false } }], [2400, { 'crusher-approach': { open: true }, 'ring-east': { open: true } }]] },
+    { name: 'cut closed', config: presets.find((p) => p.id === 'cut-closed')!.config },
+  ];
+  for (const { name, config: start, at } of cases) {
+    let s = createRun(start);
+    while (s.status === 'running') {
+      for (const [time, patch] of at ?? []) if (s.time === time) s = reopen(s, patch);
+      const p = s;
+      s = step(s);
+      assertInvariants(s);
+      for (let i = 0; i < s.trucks.length; i++) for (let j = i + 1; j < s.trucks.length; j++) for (const k of [0.25, 0.5, 0.75]) {
+        const gap = bodyGapBetween(p, s, i, j, k);
+        assert.ok(gap > 0, `${name}: ${s.trucks[i].id}/${s.trucks[j].id} touch between ${p.time} and ${s.time} (${gap.toFixed(2)} m)`);
+      }
+    }
+  }
+});
+
+test('the layout keeps stands, entrances, and manoeuvres clear of each other and of the roads, at any road length', () => {
+  const template = createRun(defaultConfig).trucks[0];
+  const fake = (patch: Partial<SimTruck>): SimTruck => ({ ...template, route: null, leg: 0, offset: 0, bay: null, destination: null, ...patch });
+  for (const which of [0, 1, 'default'] as const) {
+    const c = config({ roads: Object.fromEntries(segments.map((seg) => [seg.id, { ...defaultConfig.roads[seg.id], length: which === 'default' ? seg.defaultLength : lengthLimits(seg)[which] }])) as SimConfig['roads'] });
+    const z = zones(c.roads);
+    const body = (t: SimTruck) => outline(truckPose(t, c), modelOf(t).drawScale);
+    // Every stand: each face's loading position, the crusher pocket, both dump bays, both service bays, and ten places.
+    const stands = [
+      ...(['north', 'west', 'crusher'] as const).map((node) => ({ node, t: fake({ node, bay: { node, slot: 0 } }) })),
+      ...[0, 1].map((slot) => ({ node: 'waste' as StandArea, t: fake({ node: 'waste', bay: { node: 'waste', slot } }) })),
+      ...[0, 1].map((slot) => ({ node: 'ready' as StandArea, t: fake({ node: 'ready', bay: { node: 'ready', slot } }) })),
+      ...Array.from({ length: 10 }, (_, index) => ({ node: 'ready' as StandArea, t: fake({ node: 'ready', index }) })),
+    ].map((x) => ({ ...x, o: body(x.t) }));
+    const lane = (seg: SegmentId, node: NodeId, d: number, inbound: boolean) => outline(lanePose(seg, c.roads[seg].length, node, d, inbound));
+    for (let i = 0; i < stands.length; i++) for (let j = i + 1; j < stands.length; j++) assert.ok(gapBetween(stands[i].o, stands[j].o) >= CLEARANCE, `stands ${i}/${j} (${which})`);
+    for (const [i, st] of stands.entries()) {
+      // Clear of every lane of every road. Near a dead end, its own road's last metres are the way into its stands.
+      for (const seg of segments) for (let d = 0; d <= c.roads[seg.id].length; d += 1) for (const inbound of [true, false]) {
+        const end = seg.from;
+        const fromStand = st.node === seg.from ? d : st.node === seg.to ? c.roads[seg.id].length - d : Infinity;
+        if (roadsAt[st.node].length === 1 && fromStand < z[st.node][seg.id]!) continue;
+        assert.ok(gapBetween(st.o, lane(seg.id, end, d, inbound)) >= CLEARANCE, `stand ${i} at ${st.node} and ${seg.id} ${d} m from ${end} (${which})`);
+      }
+      // Its manoeuvres in from, and out onto, each road: clear of every other stand there and of every entrance there.
+      for (const seg of roadsAt[st.node]) {
+        const length = c.roads[seg].length, dir = segmentById[seg].to === st.node ? 1 : -1;
+        const entrances = roadsAt[st.node].map((other) => lane(other, st.node, z[st.node][other]!, true));
+        for (let k = 0; k <= 1; k += 0.05) {
+          const inbound = fake({ ...st.t, route: [{ seg, dir }], destination: st.node, offset: length - STAND_BLEND[st.node as StandArea] * (1 - k), phase: 'returning' });
+          const outbound = fake({ ...st.t, route: [{ seg, dir: dir === 1 ? -1 : 1 }], destination: 'north', offset: STAND_BLEND[st.node as StandArea] * k, phase: 'returning' });
+          for (const m of [body(inbound), body(outbound)]) {
+            for (const other of stands) if (other !== st && other.node === st.node) assert.ok(gapBetween(m, other.o) >= 0.2, `manoeuvre at ${st.node} passes stand (${which})`);
+            for (const e of entrances) assert.ok(gapBetween(m, e) >= CLEARANCE, `manoeuvre at ${st.node} reaches the entrance (${which})`);
+          }
+        }
+      }
+    }
+    // Zones never meet on a road: a truck is never in two at once.
+    for (const seg of segments) assert.ok(z[seg.from][seg.id]! + z[seg.to][seg.id]! + GAP <= c.roads[seg.id].length, `zones on ${seg.id} (${which})`);
+  }
+});
+
+test('junction zones follow the road geometry: compact by default, longer where lengthened roads leave side by side', () => {
+  const z = zones(defaultConfig.roads);
+  for (const node of ['pit-junction', 'cut-top', 'south-bend'] as const) for (const d of Object.values(z[node])) assert.ok(d! >= 20 && d! <= 30, `${node} zone ${d} m`);
+  const lengthened = config({ roads: withRoads({ 'north-access': { length: 440 }, 'narrow-cut': { length: 460 } }) });
+  const long = zones(lengthened.roads)['pit-junction'];
+  assert.ok(long['north-access']! > 60 && long['narrow-cut']! > 60, 'the two roads run side by side out of the junction');
+  let s = createRun({ ...lengthened, rain: storm.rain, weather: storm.weather });
+  for (let i = 0; i < 3600; i++) { s = step(s); assertInvariants(s); }
+  assert.ok(s.crusher.processed > 0);
+});
+
+test('the truck body used for clearance matches the drawn truck', async () => {
+  const THREE = await import('three');
+  const { BED_PIVOT, buildTruck, WHEEL_RADIUS, WHEELS } = await import('../scene/truckGeometry.ts');
+  const parts = buildTruck();
+  const box = new THREE.Box3(), add = (g: InstanceType<typeof THREE.BufferGeometry>, m: InstanceType<typeof THREE.Matrix4>) => { const c = g.clone().applyMatrix4(m); c.computeBoundingBox(); box.union(c.boundingBox!); };
+  const bedAt = (tilt: number) => new THREE.Matrix4().makeTranslation(BED_PIVOT.x, BED_PIVOT.y, BED_PIVOT.z).multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), -tilt));
+  add(parts.body, new THREE.Matrix4()); add(parts.lights, new THREE.Matrix4()); add(parts.bed, bedAt(0));
+  for (const [x, zz] of WHEELS) add(parts.wheel, new THREE.Matrix4().makeTranslation(x, WHEEL_RADIUS, zz));
+  const near = (a: number, b: number) => a >= b - 1e-3 && a - b < 0.05;
+  assert.ok(near(TRUCK_BODY.half, Math.max(-box.min.x, box.max.x)), `half width ${box.max.x}`);
+  assert.ok(near(TRUCK_BODY.front, box.max.z), `front ${box.max.z}`);
+  assert.ok(near(TRUCK_BODY.rear, -box.min.z), `rear ${box.min.z}`);
+  const tipped = new THREE.Box3();
+  for (let tilt = 0; tilt <= MAX_TILT + 1e-9; tilt += 0.02) { const c = parts.bed.clone().applyMatrix4(bedAt(tilt)); c.computeBoundingBox(); tipped.union(c.boundingBox!); }
+  assert.ok(near(TRUCK_BODY.tippedRear, -tipped.min.z), `raised body reaches ${tipped.min.z}`);
+  Object.values(parts).forEach((g) => g.dispose());
 });
 
 test('fleet changes are compared truck by truck, so swapping two trucks’ models is a change', () => {

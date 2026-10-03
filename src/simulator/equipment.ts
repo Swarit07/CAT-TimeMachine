@@ -25,16 +25,18 @@ export interface TruckModel {
   /** Body raise and lower times, s. */
   raise: number;
   lower: number;
+  /** Size the scene draws this model at, relative to the generic truck (site TRUCK_BODY). Illustrative, not a Cat dimension. */
+  drawScale: number;
   source: string;
 }
 
 export const truckModels: Record<TruckModelId, TruckModel> = {
   '745': {
-    id: '745', label: 'Cat 745', ratedPayload: 41, heapedVolume: 26, emptyMass: 33.11, netPower: 370, topSpeed: 54.8, raise: 12, lower: 10,
+    id: '745', label: 'Cat 745', ratedPayload: 41, heapedVolume: 26, emptyMass: 33.11, netPower: 370, topSpeed: 54.8, raise: 12, lower: 10, drawScale: 1,
     source: 'https://www.cat.com/en_US/products/new/equipment/articulated-trucks/three-axle-articulated-trucks/1000032934.html',
   },
   '730': {
-    id: '730', label: 'Cat 730', ratedPayload: 28, heapedVolume: 17.5, emptyMass: 23.51, netPower: 274, topSpeed: 55, raise: 12, lower: 8,
+    id: '730', label: 'Cat 730', ratedPayload: 28, heapedVolume: 17.5, emptyMass: 23.51, netPower: 274, topSpeed: 55, raise: 12, lower: 8, drawScale: 0.88,
     source: 'https://www.cat.com/en_US/products/new/equipment/articulated-trucks/three-axle-articulated-trucks/129420.html',
   },
 };

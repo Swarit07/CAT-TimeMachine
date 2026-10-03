@@ -2,8 +2,8 @@ import { ACCEL, GRADING, gradingSeconds, loadPlan, SOFT_SPOT, speedCap, surfaces
 import type { RoadCondition, SpeedCap, TruckModel } from './equipment.ts';
 import { diffConfig, duration, emptyQueues, emptyTime, EVENT_LIMITS, rainAt, requiresRestart, shiftSeconds, simClock, validateConfig } from './model.ts';
 import type { LoaderState, Material, RoadState, SimConfig, SimEvent, SimState, SimTruck, TruckPhase, TruckTime, WaitReason } from './model.ts';
-import { accessRoad, bayStand, findRoute, holdingSlot, isDeadEnd, isServicePoint, legGrade, loaderIds, nodes, pointOnLeg, readySlot, segmentById, segments, serviceSlot } from './site.ts';
-import type { EdgeCost, Leg, LoaderId, NodeId, SegmentId, ServicePoint, Stand } from './site.ts';
+import { accessRoad, bayStand, findRoute, isServicePoint, isStandArea, LANE, legGrade, loaderIds, nodes, outline, pointOnLeg, readySlot, SERVICE_BAYS, segmentById, segments, STAND_BLEND, tipPoints, zones } from './site.ts';
+import type { EdgeCost, Leg, LoaderId, NodeId, SegmentId, ServicePoint, Stand, StandArea } from './site.ts';
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 /** Minimum following distance between trucks travelling the same way on a segment, in metres. */
@@ -18,10 +18,9 @@ export const STALL_SECONDS = 120;
 const SPOT_TOLERANCE = 0.5;
 const MAX_EVENTS = 260;
 export const WASTE_BAYS = 2;
-/** Trucks each service point can take at once: one loading position per face, one crusher pocket, the dump's bays. */
-export const BAYS: Record<ServicePoint, number> = { north: 1, west: 1, crusher: 1, waste: WASTE_BAYS };
-/** Distance from a two-way road's centreline to the middle of each lane (keep right), metres. */
-export const LANE = 3.2;
+/** Bays at each place: one loading position per face, one crusher pocket, the dump's bays, and the service bays. */
+export const BAYS: Record<StandArea, number> = { north: 1, west: 1, crusher: 1, waste: WASTE_BAYS, ready: SERVICE_BAYS };
+export { LANE };
 const CUT: SegmentId = 'narrow-cut';
 const segmentOrder = new Map(segments.map((s, i) => [s.id, i]));
 
@@ -47,7 +46,7 @@ export function createRun(input: SimConfig): SimState {
     trucks: config.trucks.map((spec, i) => ({
       id: spec.id, index: i, model: spec.model, phase: (spec.availableFrom > 0 ? 'unavailable' : 'unassigned') as TruckPhase, assignment: spec.face,
       material: null, payload: 0, route: null, leg: 0, offset: 0, destination: null, node: 'ready' as NodeId, phaseSeconds: 0, speed: 0, velocity: 0, limit: null, grade: 0, resistance: 0,
-      wait: null, waitSince: 0, arrivedAt: 0, cycles: 0, tonnes: 0, fuelUsed: 0, plan: null, service: 'none', serviceStart: 0, bay: null, holding: null, time: emptyTime(),
+      wait: null, waitSince: 0, arrivedAt: 0, cycles: 0, tonnes: 0, fuelUsed: 0, plan: null, service: 'none', serviceStart: 0, bay: null, time: emptyTime(),
     })),
     events: [{
       id: 'start', time: 0, kind: 'operation', title: 'Shift started',
@@ -179,55 +178,89 @@ export const legStart = (leg: Leg): NodeId => leg.dir === 1 ? segmentById[leg.se
 
 /** Where a truck in a bay stands. A face's loading position is the end of its road, facing out (it reverses in). */
 function bayPose(config: SimConfig, bay: NonNullable<SimTruck['bay']>): Stand {
-  if (bay.node === 'crusher' || bay.node === 'waste') return bayStand(bay.node, bay.slot);
+  if (bay.node === 'crusher' || bay.node === 'waste' || bay.node === 'ready') return bayStand(bay.node, bay.slot);
   const seg = accessRoad[bay.node];
   const n = nodes[bay.node];
   return { x: n.x, z: n.z, y: n.y, heading: pointOnLeg({ seg, dir: 1 }, config.roads[seg].length, 0).heading };
 }
 
-/** Where a truck stands off the road at `node`: its bay, a holding slot, or the ready line and service bay. */
-function standAt(truck: SimTruck, config: SimConfig, node: NodeId, fleet?: SimTruck[]): Stand {
+/** Where a truck stands off the road at `node`: its bay, or its own place on the ready line. */
+function standAt(truck: SimTruck, config: SimConfig, node: NodeId): Stand {
   if (truck.bay && truck.bay.node === node) return bayPose(config, truck.bay);
-  if (isServicePoint(node)) return holdingSlot(node, truck.index);
-  if (node === 'ready') {
-    const servicing = (t: SimTruck) => t.service === 'in' || (t.service === 'due' && t.destination === 'ready');
-    if (!servicing(truck)) return readySlot(truck.index);
-    return serviceSlot(fleet ? fleet.filter((t) => servicing(t) && t.index < truck.index).length : truck.index % 2);
-  }
+  if (node === 'ready') return readySlot(truck.index);
   const n = nodes[node];
   return { x: n.x, z: n.z, y: n.y, heading: 0 };
 }
+/** Whether a truck is heading for a stand at the end of `leg`: a bay it holds there, or the ready line. */
+const headingForStand = (truck: SimTruck, end: NodeId) => (truck.bay !== null && truck.bay.node === end) || (end === 'ready' && truck.destination === 'ready');
 
-const blend = (a: Stand, b: Stand, k: number) => {
-  const t = clamp(k, 0, 1), s = t * t * (3 - 2 * t);
+/**
+ * Between a stand and the lane, `k` from 0 (at `a`) to 1 (at `b`): a curve that bends through the node's turning area,
+ * so a truck leaves or reaches its stand along the line to the node, clear of neighbouring stands. It turns in the
+ * middle of the manoeuvre, nearest the node, and not while it is still beside the lanes or other stands.
+ */
+const manoeuvre = (a: Stand, b: Stand, via: { x: number; z: number }, k: number) => {
+  const t = clamp(k, 0, 1), u = 1 - t, s = t * t * (3 - 2 * t);
+  const r = clamp((t - 0.2) / 0.6, 0, 1), turn = r * r * (3 - 2 * r);
   const d = ((b.heading - a.heading) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
-  return { x: a.x + (b.x - a.x) * s, z: a.z + (b.z - a.z) * s, y: a.y + (b.y - a.y) * s, heading: a.heading + d * s };
+  return { x: u * u * a.x + 2 * u * t * via.x + t * t * b.x, z: u * u * a.z + 2 * u * t * via.z + t * t * b.z, y: a.y + (b.y - a.y) * s, heading: a.heading + d * turn };
 };
 
 /**
  * Where a truck physically is, shared by the scene and the tests. On a two-way road it keeps to the right-hand
- * lane; the single-lane cut is driven down the middle. Off the road it stands in a bay, a holding slot, or the
- * ready line, and the first and last GAP metres of a road blend between the lane and that stand.
- * Pass `fleet` to place several trucks in the service bay without overlap.
+ * lane; the single-lane cut is driven down the middle. Off the road it stands in a bay or its place on the ready
+ * line, and over the last (or first) STAND_BLEND metres of the road it moves between the lane and that stand.
  */
-export function truckPose(truck: SimTruck, config: SimConfig, fleet?: SimTruck[]) {
+export function truckPose(truck: SimTruck, config: SimConfig) {
   const leg = truck.route?.[truck.leg];
-  if (!leg) return { ...standAt(truck, config, truck.node, fleet), grade: 0 };
+  if (!leg) return { ...standAt(truck, config, truck.node), grade: 0 };
   const length = config.roads[leg.seg].length;
   const p = pointOnLeg(leg, length, truck.offset);
   const lane = segmentById[leg.seg].narrow ? 0 : LANE;
   const road = { x: p.x - Math.cos(p.heading) * lane, z: p.z + Math.sin(p.heading) * lane, y: p.y, heading: p.heading };
   const end = legEnd(leg), start = legStart(leg);
-  if (truck.offset > length - GAP && ((truck.bay && truck.bay.node === end) || (end === 'ready' && truck.destination === 'ready'))) {
-    const k = (truck.offset - (length - GAP)) / GAP;
-    return { ...blend(road, standAt(truck, config, end, fleet), k), grade: p.grade * (1 - clamp(k, 0, 1)) };
+  if (isStandArea(end) && headingForStand(truck, end) && truck.offset > length - STAND_BLEND[end]) {
+    const k = (truck.offset - (length - STAND_BLEND[end])) / STAND_BLEND[end];
+    return { ...manoeuvre(road, standAt(truck, config, end), nodes[end], k), grade: p.grade * (1 - clamp(k, 0, 1)) };
   }
-  if (truck.leg === 0 && truck.offset < GAP && truck.node === start && ((truck.bay && truck.bay.node === start) || truck.holding === start || start === 'ready')) {
-    const k = truck.offset / GAP;
-    return { ...blend(standAt(truck, config, start, fleet), road, k), grade: p.grade * clamp(k, 0, 1) };
+  if (truck.leg === 0 && isStandArea(start) && truck.node === start && truck.offset < STAND_BLEND[start]) {
+    const k = truck.offset / STAND_BLEND[start];
+    return { ...manoeuvre(standAt(truck, config, start), road, nodes[start], k), grade: p.grade * clamp(k, 0, 1) };
   }
   return { ...road, grade: p.grade };
 }
+
+const smooth = (edge0: number, edge1: number, x: number) => { const t = clamp((x - edge0) / (edge1 - edge0), 0, 1); return t * t * (3 - 2 * t); };
+/** How far a tipping truck's body is raised, 0 to 1 of the drawn hoist angle. */
+export const MAX_TILT = 0.92;
+
+/**
+ * The pose the scene draws: truckPose, plus the tipping manoeuvre. A tipping truck reverses straight back from its
+ * bay (which faces away from the hopper or the dump edge) toward the tip point, raises the body, and pulls forward
+ * again. `tilt` is the body angle in radians and `fill` the share of a full load shown in the body.
+ */
+export function drawnPose(t: SimTruck, state: SimState) {
+  const c = state.config;
+  const pose = truckPose(t, c);
+  let { x, z } = pose;
+  const { y, heading } = pose;
+  const model = modelOf(t);
+  let tilt = 0, fill = t.payload / model.ratedPayload;
+  if (t.phase === 'unloading' && (t.destination === 'crusher' || t.destination === 'waste')) {
+    const progress = Math.min(1, t.phaseSeconds / tipSeconds(model, c.tipSpot));
+    const tip = tipPoints[t.destination];
+    const turn = smooth(0, 0.2, progress) * (1 - smooth(0.88, 1, progress));
+    const back = turn * Math.max(0, Math.hypot(tip.x - x, tip.z - z) - 12);
+    x -= Math.sin(heading) * back; z -= Math.cos(heading) * back;
+    const tipping = clamp((progress - 0.22) / 0.62, 0, 1);
+    tilt = Math.sin(tipping * Math.PI) * MAX_TILT;
+    fill *= 1 - smooth(0.32, 0.68, tipping);
+  }
+  return { x, y, z, heading, pitch: Math.atan(pose.grade / 100), tilt, fill };
+}
+
+/** The ground outline of a truck as drawn, with the raised body reaching further back while it tips. */
+export const drawnOutline = (t: SimTruck, pose: { x: number; z: number; heading: number; tilt: number }) => outline(pose, modelOf(t).drawScale, pose.tilt / MAX_TILT);
 
 /** The wettest road right now. */
 export function wettest(state: SimState) {
@@ -313,19 +346,50 @@ export function step(input: SimState): SimState {
   /** A truck may start a road only when the last truck to start it the same way has pulled clear. */
   const canEnter = (leg: Leg, self: SimTruck) => !trucks.some((o) => o !== self && onLeg(o, leg.seg, leg.dir) && o.offset < GAP);
 
-  // The single-lane cut runs one way at a time. Every truck standing at the end of a road whose next road is the
-  // cut is waiting for it, including trucks stranded there that can continue now a road has reopened. A side waiting
+  // Zones (site.zones). Every node has a stop line on each road that meets it. Inside a node's zone one truck moves at
+  // a time, so trucks waiting on different roads, crossing, entering, or leaving a stand never meet there.
+  const zone = zones(c.roads);
+  const stopLine = (leg: Leg) => c.roads[leg.seg].length - zone[legEnd(leg)][leg.seg]!;
+  /** Standing in its bay or place: no road to follow, or arrived at the end of the road to its destination. */
+  const atStand = (t: SimTruck) => !t.route || !t.route[t.leg] || (!isTravelling(t) && legEnd(t.route[t.leg]) === t.destination && atBay(c, t));
+  /** Moving in `node`'s zone: past a stop line toward the node, or not yet clear of the zone on the way out. */
+  const inZone = (o: SimTruck, node: NodeId) => {
+    const leg = o.route?.[o.leg];
+    if (!leg || atStand(o)) return false;
+    if (legEnd(leg) === node && o.offset > stopLine(leg) + 1e-6) return true;
+    return legStart(leg) === node && o.offset < zone[node][leg.seg]! - 1e-6;
+  };
+  const zoneFree = (node: NodeId, self: SimTruck) => !trucks.some((o) => o !== self && inZone(o, node));
+  const atStopLine = (o: SimTruck, node: NodeId) => { const leg = o.route?.[o.leg]; return !!leg && legEnd(leg) === node && Math.abs(o.offset - stopLine(leg)) < 1e-6; };
+  /** Past its stop line and so committed to the road after it: the route it holds is the one it committed to there. */
+  const committedTo = (t: SimTruck, node: NodeId) => {
+    const leg = t.route?.[t.leg];
+    if (!leg) return false;
+    if (legEnd(leg) === node) return true;
+    const next = t.route![t.leg + 1];
+    return !!next && legEnd(next) === node && t.offset > stopLine(leg) + 1e-6;
+  };
+
+  // The single-lane cut runs one way at a time. Every truck standing at a stop line whose next road is the cut is
+  // waiting for it, including trucks stranded there that can continue now a road has reopened. A side waiting
   // CUT_FAIRNESS seconds gets the next turn; otherwise loaded trucks go first. Decided once per second, before
-  // anyone moves, and applied to every entry: at junctions, on departure, and when stranded trucks continue.
+  // anyone moves, and applied to every entry: at junctions and on departure. A truck past its stop line with the
+  // cut next is already committed to it.
   let cutAllowed: 1 | -1 | 0 | null = null;
   const allowedOnCut = (): 1 | -1 | 0 => {
     if (cutAllowed !== null) return cutAllowed;
     let direction: 1 | -1 | 0 = 0;
-    for (const t of trucks) if (isTravelling(t) && t.route![t.leg].seg === CUT) direction = t.route![t.leg].dir;
+    for (const t of trucks) {
+      const leg = t.route?.[t.leg];
+      if (!leg || !isTravelling(t)) continue;
+      if (leg.seg === CUT) direction = leg.dir;
+      const next = t.route![t.leg + 1];
+      if (next?.seg === CUT && t.offset > stopLine(leg) + 1e-6) direction = next.dir;
+    }
     const nextLeg = (t: SimTruck) => {
-      if (!isTravelling(t) || t.offset < legLength(c, t) - 1e-6) return null;
+      if (!isTravelling(t)) return null;
       const node = legEnd(t.route![t.leg]);
-      if (node === t.destination) return null;
+      if (node === t.destination || !atStopLine(t, node)) return null;
       return planRoute(state, t, node, t.destination!)?.[0] ?? null;
     };
     const waiters = trucks.map((t) => ({ t, next: nextLeg(t) })).filter((w) => w.next?.seg === CUT) as { t: SimTruck; next: Leg }[];
@@ -342,41 +406,74 @@ export function step(input: SimState): SimState {
   const mayStart = (leg: Leg, t: SimTruck): WaitReason => leg.seg === CUT && allowedOnCut() !== leg.dir ? 'cut' : canEnter(leg, t) ? null : 'traffic';
 
   const queuedFor = (o: SimTruck, node: NodeId) => (o.phase === 'approaching' || o.phase === 'waiting-unload') && o.destination === node;
-  const atDoor = (o: SimTruck) => { const leg = o.route?.[o.leg]; return !leg || o.offset >= c.roads[leg.seg].length - GAP - 1e-6; };
   /**
-   * The one rule for entering a bay: a bay must be free, and no truck that reached this service point's entrance
-   * earlier may still be waiting there (a truck still on its way counts from now). Claims the bay when allowed.
-   * The truck keeps it until it has pulled GAP metres clear on its way out, or has moved aside.
+   * The one rule for taking a bay: one must be free, and no truck that reached this service point's entrance earlier
+   * may still be waiting there (a truck still on its way counts from now). The truck keeps the bay until it has
+   * pulled clear of the zone on its way out.
    */
-  const claimBay = (t: SimTruck, node: ServicePoint) => {
+  const canClaimBay = (t: SimTruck, node: ServicePoint) => {
     if (t.bay?.node === node) return true;
-    const held = trucks.filter((o) => o.bay?.node === node);
-    if (held.length >= BAYS[node]) return false;
+    if (trucks.filter((o) => o.bay?.node === node).length >= BAYS[node]) return false;
     const since = queuedFor(t, node) ? t.arrivedAt : time;
-    if (trucks.some((o) => o !== t && o.bay?.node !== node && queuedFor(o, node) && atDoor(o) && (o.arrivedAt < since || (o.arrivedAt === since && o.index < t.index)))) return false;
+    return !trucks.some((o) => o !== t && o.bay?.node !== node && queuedFor(o, node) && atStopLine(o, node) && (o.arrivedAt < since || (o.arrivedAt === since && o.index < t.index)));
+  };
+  const takeBay = (t: SimTruck, node: StandArea) => {
+    const held = trucks.filter((o) => o.bay?.node === node);
     let slot = 0;
     while (held.some((o) => o.bay!.slot === slot)) slot += 1;
-    t.bay = { node, slot }; t.holding = null;
+    t.bay = { node, slot };
+  };
+  const claimBay = (t: SimTruck, node: ServicePoint) => {
+    if (!canClaimBay(t, node)) return false;
+    if (t.bay?.node !== node) takeBay(t, node);
     return true;
   };
-  /** A truck that cannot leave moves off the road: into the service point's holding area, freeing its bay, or onto the ready line. */
-  const moveAside = (t: SimTruck) => { t.route = null; t.leg = 0; t.offset = 0; t.velocity = 0; t.bay = null; t.holding = isServicePoint(t.node) ? t.node : null; };
-  /** Whether a truck is clear of a bay or holding area at `node`: GAP metres out on its way, or elsewhere. */
+  /** Whether a truck has pulled clear of `node`'s zone on its way out (or is elsewhere). */
   const clearOf = (t: SimTruck, node: NodeId) => {
     const leg = t.route?.[t.leg];
     if (!leg) return t.node !== node;
     if (legEnd(leg) === node) return false;
-    return !(t.leg === 0 && legStart(leg) === node && t.offset < GAP);
+    return !(t.leg === 0 && legStart(leg) === node && t.offset < zone[node][leg.seg]!);
   };
 
-  /** Plan and start a trip. Returns false (leaving the truck where it is) when the first road may not be started yet. */
+  /** What, other than another truck moving in the zone, stops `t` entering `node`'s zone now, and where it would go. */
+  const blockedAt = (t: SimTruck, node: NodeId): { reason: WaitReason; next: Leg[] | null } => {
+    if (node === t.destination) return { reason: isServicePoint(node) && !canClaimBay(t, node) ? isLoader(node) ? 'loader' : 'unload' : null, next: null };
+    const next = planRoute(state, t, node, t.destination!);
+    if (!next || !next.length) return { reason: 'no-route', next: null };
+    return { reason: mayStart(next[0], t), next };
+  };
+  /**
+   * The one rule for entering a zone from its stop line: nothing else blocks the truck, no other truck is moving in
+   * the zone, and no truck that has waited longer at one of its stop lines could go but for the zone. When allowed,
+   * commits the route through the node (or takes the bay) and returns null; otherwise returns why the truck waits.
+   */
+  const enter = (t: SimTruck, node: NodeId, since: number): WaitReason => {
+    const want = blockedAt(t, node);
+    if (want.reason) return want.reason;
+    const busy: WaitReason = node === t.destination && isServicePoint(node) ? isLoader(node) ? 'loader' : 'unload' : 'junction';
+    if (!zoneFree(node, t)) return busy;
+    for (const o of trucks) {
+      if (o === t || !atStopLine(o, node) || !(o.arrivedAt < since || (o.arrivedAt === since && o.index < t.index))) continue;
+      if (!blockedAt(o, node).reason) return busy;
+    }
+    if (want.next) t.route = [...t.route!.slice(0, t.leg + 1), ...want.next];
+    else if (isServicePoint(node)) claimBay(t, node);
+    // Due for service: a free service bay, or with both busy, the truck's own place on the ready line.
+    else if (node === 'ready' && t.service === 'due' && trucks.filter((o) => o.bay?.node === 'ready').length < BAYS.ready) takeBay(t, 'ready');
+    return null;
+  };
+
+  /**
+   * Plan and start a trip from a stand. A truck with no open road stays where it is, keeping its bay or place, and
+   * waits. Returns false, changing nothing else, while the first road or the zone may not be entered yet.
+   */
   const depart = (t: SimTruck, from: NodeId, to: NodeId, phase: 'hauling' | 'returning') => {
     const route = planRoute(state, t, from, to);
-    const blocked = route && route.length ? mayStart(route[0], t) : null;
+    const blocked = route && route.length ? mayStart(route[0], t) ?? (zoneFree(from, t) ? null : 'junction') : null;
     if (blocked) { setWait(t, blocked); return false; }
-    t.node = from; t.destination = to; t.phase = phase; t.phaseSeconds = 0; t.leg = 0; t.offset = 0;
+    t.node = from; t.destination = to; t.phase = phase; t.phaseSeconds = 0; t.leg = 0; t.offset = 0; t.velocity = 0;
     t.route = route;
-    if (!route) moveAside(t);
     setWait(t, route ? null : 'no-route');
     return true;
   };
@@ -428,11 +525,11 @@ export function step(input: SimState): SimState {
       }
     }
     if (l.reserved <= 1e-9) {
-      // A loaded truck keeps the bay until its road out is clear.
+      // A loaded truck keeps the bay until it has pulled clear; with no open road out it waits in the bay, loaded.
       l.reserved = 0;
       if (!depart(t, id, t.material === 'waste' ? 'waste' : 'crusher', 'hauling')) continue;
       l.loading = null; l.passes = 0; l.timer = 0; l.spotted = false;
-      if (!t.route) noRoute(`${t.id} is loaded at ${nodes[id].label} but has no open road to the ${t.material === 'waste' ? 'waste dump' : 'crusher'}. It waits in the holding area.`);
+      if (!t.route) noRoute(`${t.id} is loaded at ${nodes[id].label} but has no open road to the ${t.material === 'waste' ? 'waste dump' : 'crusher'}. It waits in the loading bay.`);
     }
   }
 
@@ -445,13 +542,13 @@ export function step(input: SimState): SimState {
       notes.push({ kind: 'operation', title: `${nodes[id].label} face exhausted`, detail: `No material remains at ${nodes[id].label}.${queue.length ? ` ${queue.length} queued truck${queue.length > 1 ? 's need' : ' needs'} a new assignment.` : ''}` });
     }
     if (l.exhausted) {
-      // Trucks drive on to the empty face's turnaround, then pull into its holding area to wait for a new assignment.
-      for (const t of queue) if (atBay(c, t)) { t.phase = 'unassigned'; t.phaseSeconds = 0; t.node = id; moveAside(t); setWait(t, 'no-material'); }
+      // Trucks enter the empty face's bay in turn; there each gets a new assignment or heads for the ready line.
+      for (const t of queue) if (atStand(t)) { t.phase = 'unassigned'; t.phaseSeconds = 0; t.node = id; t.route = null; t.leg = 0; t.offset = 0; setWait(t, 'no-material'); }
       continue;
     }
     if (l.loading) continue;
     for (const t of queue) if (!t.route) claimBay(t, id);
-    const t = queue.find((q) => q.bay?.node === id && atBay(c, q));
+    const t = queue.find((q) => q.bay?.node === id && atStand(q));
     if (!t) continue;
     const material: Material = l.waste > 1e-9 ? 'waste' : 'ore';
     const plan = loadPlan(modelOf(t), c.faces[id], densityOf(c, material), material === 'waste' ? l.waste : l.ore);
@@ -464,7 +561,7 @@ export function step(input: SimState): SimState {
   const waitingAt = (node: NodeId) => trucks.filter((t) => t.phase === 'waiting-unload' && t.destination === node).sort((a, b) => a.arrivedAt - b.arrivedAt || a.index - b.index);
   const crusherQueue = waitingAt('crusher');
   for (const t of crusherQueue) { setWait(t, 'unload'); if (!t.route) claimBay(t, 'crusher'); }
-  const tipper = crusherQueue.find((t) => t.bay?.node === 'crusher' && atBay(c, t));
+  const tipper = crusherQueue.find((t) => t.bay?.node === 'crusher' && atStand(t));
   if (!crusher.unloading && tipper) {
     if (crusher.buffer + crusher.incoming + tipper.payload <= c.bufferCapacity + 1e-9) {
       crusher.unloading = tipper.id; crusher.incoming += tipper.payload;
@@ -473,7 +570,7 @@ export function step(input: SimState): SimState {
   }
   for (const t of waitingAt('waste')) {
     if (!t.route) claimBay(t, 'waste');
-    if (wasteUnloading.length >= WASTE_BAYS || t.bay?.node !== 'waste' || !atBay(c, t)) { setWait(t, 'unload'); continue; }
+    if (wasteUnloading.length >= WASTE_BAYS || t.bay?.node !== 'waste' || !atStand(t)) { setWait(t, 'unload'); continue; }
     wasteUnloading = [...wasteUnloading, t.id];
     t.phase = 'unloading'; t.phaseSeconds = 0; setWait(t, null);
   }
@@ -485,7 +582,7 @@ export function step(input: SimState): SimState {
       if (t.service === 'in') {
         if (time >= t.serviceStart + spec.serviceMinutes * 60) {
           t.service = 'done'; t.phase = 'unassigned'; t.phaseSeconds = 0;
-          notes.push({ kind: 'operation', title: `${t.id} back from service`, detail: `${spec.serviceMinutes} min of scheduled service at the service bay, plus the drive there.` });
+          notes.push({ kind: 'operation', title: `${t.id} back from service`, detail: `${spec.serviceMinutes} min of scheduled service at the ready line, plus the drive there.` });
         }
       } else if (time >= spec.availableFrom * 60) {
         t.phase = 'unassigned'; t.phaseSeconds = 0;
@@ -496,24 +593,25 @@ export function step(input: SimState): SimState {
     const due = spec.serviceAt !== null && time >= spec.serviceAt * 60;
     if (t.service === 'none' && due) {
       t.service = 'due';
-      const busy = t.payload > 0 || t.phase === 'loading' || t.phase === 'approaching';
-      notes.push({ kind: 'operation', title: `${t.id} due for service`, detail: `Scheduled ${spec.serviceMinutes} min service at the service bay. ${busy ? 'It finishes its current load first.' : 'It is heading there now.'}` });
+      const busy = t.payload > 0 || t.phase === 'loading' || t.phase === 'approaching' || (t.phase === 'returning' && committedTo(t, t.destination!));
+      notes.push({ kind: 'operation', title: `${t.id} due for service`, detail: `Scheduled ${spec.serviceMinutes} min service at the ready line. ${busy ? 'It finishes its current load first.' : 'It is heading there now.'}` });
     } else if (t.service === 'due' && !due) {
       t.service = 'none';
       notes.push({ kind: 'intervention', title: `${t.id} service postponed`, detail: spec.serviceAt === null ? 'The scheduled service was cancelled for this shift.' : `Now due at ${simClock(spec.serviceAt * 60, c)}.` });
-      if (t.phase === 'returning' && t.destination === 'ready') t.destination = desiredLoader(t, c);
+      if (t.phase === 'returning' && t.destination === 'ready' && !committedTo(t, 'ready')) t.destination = desiredLoader(t, c);
     }
-    // An empty truck heading back to its face turns toward the service bay at the next junction.
-    if (t.service === 'due' && t.phase === 'returning' && t.destination !== 'ready') t.destination = 'ready';
+    // An empty truck heading back to its face turns toward the service bay at its next stop line, unless it is
+    // already committed to the road into the face (then it services after this load).
+    if (t.service === 'due' && t.phase === 'returning' && t.destination !== 'ready' && !committedTo(t, t.destination!)) t.destination = 'ready';
   }
 
   // 7. Dispatch idle trucks: to service when due, else to their assigned face (or the other face when theirs has run out).
   for (const t of trucks) {
     if (t.phase !== 'unassigned') continue;
     if (t.service === 'due') {
-      if (t.node === 'ready') {
+      if (t.node === 'ready' && !t.route) {
         t.phase = 'unavailable'; t.service = 'in'; t.serviceStart = time; t.phaseSeconds = 0; t.route = null; t.destination = null; setWait(t, null);
-        notes.push({ kind: 'operation', title: `${t.id} in service`, detail: `Out of production for ${c.trucks[t.index].serviceMinutes} min (scheduled).` });
+        notes.push({ kind: 'operation', title: `${t.id} in service`, detail: `Out of production for ${c.trucks[t.index].serviceMinutes} min (scheduled), ${t.bay ? 'in a service bay' : 'in its own place on the ready line: both service bays are busy'}.` });
         continue;
       }
       if (depart(t, t.node, 'ready', 'returning') && !t.route) t.phase = 'unassigned';
@@ -524,19 +622,24 @@ export function step(input: SimState): SimState {
     if (loaders[target].exhausted || remaining(loaders[target]) + loaders[target].reserved <= 1e-9) {
       const other: LoaderId = target === 'north' ? 'west' : 'north';
       if (c.reassign && !loaders[other].exhausted && remaining(loaders[other]) > 1e-9) target = other;
-      // Nothing to load: a truck still in a bay pulls into the holding area so the bay is free for others.
-      else { setWait(t, 'no-material'); if (t.route) moveAside(t); continue; }
+      else {
+        // Nothing to load: park in its place on the ready line, freeing its bay. With no road there it waits where it is.
+        if (t.node === 'ready') setWait(t, 'no-material');
+        else if (depart(t, t.node, 'ready', 'returning') && !t.route) t.phase = 'unassigned';
+        continue;
+      }
     }
     t.assignment = target;
-    if (t.node === target) { t.phase = 'approaching'; t.arrivedAt = time; t.destination = target; if (t.route) moveAside(t); setWait(t, 'loader'); continue; }
+    if (t.node === target && !t.route) { t.phase = 'approaching'; t.arrivedAt = time; t.destination = target; setWait(t, 'loader'); continue; }
     if (!depart(t, t.node, target, 'returning')) continue;
     if (!t.route) t.phase = 'unassigned';
   }
-  // A loaded truck waiting in a holding area for a road leaves as soon as one opens, under the same admission rule.
+  // A loaded truck waiting in its bay for a road leaves as soon as one opens, under the same admission rules.
   for (const t of trucks) if (t.phase === 'hauling' && !t.route && planRoute(state, t, t.node, t.destination!)) depart(t, t.node, t.destination!, 'hauling');
 
-  // 8. Travel. Leaders move first; trucks re-plan at every junction, accelerate toward the speed the road allows,
-  //    and slow for grade, surface, wetness, soft spots, graders, and the trucks ahead.
+  // 8. Travel. Leaders move first; trucks accelerate toward the speed the road allows and slow for grade, surface,
+  //    wetness, soft spots, graders, and the trucks ahead. At a node's stop line a truck enters the zone only under
+  //    `enter`; through a junction it then follows the route it committed to at the stop line.
   allowedOnCut();
   const onCut = (t: SimTruck) => isTravelling(t) && t.route![t.leg].seg === CUT;
   const wear = (seg: SegmentId, t: SimTruck) => {
@@ -545,8 +648,8 @@ export function step(input: SimState): SimState {
     roads[seg] = { ...r, loadedPasses: r.loadedPasses + 1, condition: Math.min(100, r.condition + WEAR_PER_PASS * mass / 74.11 * surfaces[c.roads[seg].surface].wear * (1 + 3 * r.wetness)) };
   };
 
-  // Stranded trucks are included: each second they look for a route again, under the same rules as everyone else.
-  const movers = trucks.filter((t) => isTravelling(t) || ((t.phase === 'approaching' || t.phase === 'waiting-unload') && t.route && !atBay(c, t)))
+  // Stranded trucks are included: each second they ask again at their stop line, under the same rules as everyone else.
+  const movers = trucks.filter((t) => (isTravelling(t) || t.phase === 'approaching' || t.phase === 'waiting-unload') && t.route && t.route[t.leg] && !atStand(t))
     .sort((a, b) => segmentOrder.get(a.route![a.leg].seg)! - segmentOrder.get(b.route![b.leg].seg)! || a.route![a.leg].dir - b.route![b.leg].dir || b.offset - a.offset || a.index - b.index);
   for (const t of movers) {
     const queued = t.phase === 'approaching' || t.phase === 'waiting-unload';
@@ -560,49 +663,44 @@ export function step(input: SimState): SimState {
       const length = c.roads[leg.seg].length;
       const node = legEnd(leg);
       const final = node === t.destination;
-      let limit = length, leader: SimTruck | null = null, door = false;
+      const stop = stopLine(leg);
+      let limit = length, leader: SimTruck | null = null, held = false;
       for (const o of trucks) {
-        if (o === t || !onLeg(o, leg.seg, leg.dir) || o.offset <= t.offset) continue;
-        // Trucks in different bays of the same service point stand side by side, not one behind the other.
-        if (t.bay && o.bay && o.bay.node === t.bay.node && o.bay.slot !== t.bay.slot && o.offset > length - GAP) continue;
-        if (isTravelling(o) || isQueuedOrServed(o)) { const l = o.offset - GAP; if (l < limit) { limit = l; leader = o; } }
+        if (o === t || !onLeg(o, leg.seg, leg.dir) || o.offset <= t.offset || atStand(o)) continue;
+        if (o.offset - GAP < limit) { limit = o.offset - GAP; leader = o; }
       }
-      // The last GAP metres of a road into a service point are its bay area. A truck without a bay there (or, at a
-      // dead end, one that must turn around there) stops at the entrance until claimBay lets it in.
-      if (isServicePoint(node) && (final || isDeadEnd(node)) && t.bay?.node !== node && t.offset + budget > length - GAP - 1e-6 && !claimBay(t, node) && length - GAP < limit) {
-        limit = Math.max(t.offset, length - GAP); leader = null; door = true;
+      // At the stop line: enter the node's zone, or wait there.
+      if (t.offset <= stop + 1e-6 && t.offset + budget >= stop - 1e-6 && limit >= stop - 1e-6) {
+        const waiting = t.offset >= stop - 1e-6;
+        const blocked = enter(t, node, waiting ? t.arrivedAt : time);
+        if (blocked) { limit = stop; leader = null; held = true; reason = blocked; if (!waiting) t.arrivedAt = time; }
       }
       const before = t.offset;
       const advance = Math.max(0, Math.min(budget, limit - t.offset));
       t.offset += advance; budget -= advance; moved += advance;
       if (t.offset < length - 1e-6) {
-        // Joined the back of a queue at the destination, or reached its entrance with every bay taken: now waiting to be served.
-        if (!queued && final && t.destination !== 'ready' && t.offset >= limit - 1e-6 && (door || (leader && isQueuedOrServed(leader)))) {
-          t.phase = isLoader(t.destination) ? 'approaching' : 'waiting-unload';
+        // Held at the entrance of its destination, or behind a truck already queued there: now waiting to be served.
+        if (!queued && final && isServicePoint(node) && t.offset >= limit - 1e-6 && (held || (leader && isQueuedOrServed(leader)))) {
+          t.phase = isLoader(node) ? 'approaching' : 'waiting-unload';
           t.arrivedAt = time; t.phaseSeconds = 0;
           reason = t.phase === 'approaching' ? 'loader' : 'unload';
-        } else if (!queued && budget > 1e-9) reason = 'traffic';
+        } else if (!held && !queued && budget > 1e-9) reason = 'traffic';
         break;
       }
       if (before < length - 1e-6 && t.payload > 0) wear(leg.seg, t);
-      if (queued) break;
       if (final) {
         t.node = node;
-        if (t.destination === 'ready') { t.phase = 'unassigned'; t.route = null; t.leg = 0; t.offset = 0; t.phaseSeconds = 0; reason = null; t.velocity = 0; }
+        if (node === 'ready') { t.phase = 'unassigned'; t.route = null; t.leg = 0; t.offset = 0; t.phaseSeconds = 0; reason = null; t.velocity = 0; }
         else {
-          t.phase = isLoader(t.destination) ? 'approaching' : 'waiting-unload';
-          t.arrivedAt = time; t.phaseSeconds = 0;
+          if (!queued) { t.phase = isLoader(node) ? 'approaching' : 'waiting-unload'; t.arrivedAt = time; t.phaseSeconds = 0; }
           reason = t.phase === 'approaching' ? 'loader' : 'unload';
         }
         break;
       }
-      const replanned = planRoute(state, t, node, t.destination!);
-      if (!replanned || !replanned.length) { reason = 'no-route'; break; }
-      const next = replanned[0];
-      const blocked = mayStart(next, t);
-      if (blocked) { reason = blocked; break; }
-      t.route = replanned; t.leg = 0; t.offset = 0; t.node = node;
-      const nextCap = capAt(state, t, next, 0);
+      // Through the node on the road committed to at the stop line.
+      if (!t.route[t.leg + 1]) { reason = 'no-route'; break; }
+      t.leg += 1; t.offset = 0; t.node = node;
+      const nextCap = capAt(state, t, t.route[t.leg], 0);
       if (nextCap.speed < budget) budget = nextCap.speed;
     }
     t.speed = moved * 3.6;
@@ -610,15 +708,12 @@ export function step(input: SimState): SimState {
     if (moved > 0) activity = true;
     const stranded = t.wait === 'no-route';
     setWait(t, reason);
-    if (reason === 'no-route' && !stranded && t.route) noRoute(`${t.id} cannot reach ${nodes[t.destination!].label} on open roads and is waiting at ${nodes[legEnd(t.route[t.leg])].label}.`);
+    if (reason === 'no-route' && !stranded && t.route) noRoute(`${t.id} cannot reach ${nodes[t.destination!].label} on open roads and is waiting before ${nodes[legEnd(t.route[t.leg])].label}.`);
   }
   for (const t of trucks) if (!movers.includes(t)) { t.speed = 0; t.velocity = 0; if (!isTravelling(t)) t.limit = null; }
 
-  // 9. Bays and holding areas are released once a truck is GAP metres clear of them on its way out.
-  for (const t of trucks) {
-    if (t.bay && clearOf(t, t.bay.node)) t.bay = null;
-    if (t.holding && clearOf(t, t.holding)) t.holding = null;
-  }
+  // 9. A bay is released once its truck has pulled clear of the zone on its way out.
+  for (const t of trucks) if (t.bay && clearOf(t, t.bay.node)) t.bay = null;
 
   // 10. Where every truck-second went, queue time by place, and modeled fuel.
   for (const t of trucks) {
@@ -665,8 +760,9 @@ export function step(input: SimState): SimState {
   if (state.stalledSince >= 0 && time - state.stalledSince === STALL_SECONDS) {
     const stuck = trucks.filter((t) => t.wait === 'no-route');
     const reason = stuck.length ? `${stuck.length} truck${stuck.length > 1 ? 's have' : ' has'} no open route. Reopen a road or change the routing rule.`
-      : trucks.every((t) => t.wait === 'no-material' || t.phase === 'unavailable') ? 'Every available truck is waiting for an assignment: its face has run out and reassignment is off or nothing remains.'
-        : 'Nothing has moved, loaded, tipped, or been processed for two minutes.';
+      : trucks.every((t) => t.phase === 'unavailable') ? 'Every truck is in scheduled service or not yet on shift.'
+        : trucks.every((t) => t.wait === 'no-material' || t.phase === 'unavailable') ? 'Every available truck is waiting for an assignment: its face has run out and reassignment is off or nothing remains.'
+          : 'Nothing has moved, loaded, tipped, or been processed for two minutes.';
     notes.push({ kind: 'operation', title: 'Operation stalled', detail: reason });
   }
 

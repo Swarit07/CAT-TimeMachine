@@ -41,82 +41,115 @@ export const nodes: Record<NodeId, SiteNode> = {
 };
 
 export const segments: SegmentSpec[] = [
-  { id: 'north-access', label: 'North pit access', from: 'north', to: 'pit-junction', defaultLength: 340, defaultSpeed: 25, width: 13, bend: 1, defaultSurface: 'gravel', defaultDrainage: 50, defaultCondition: 20 },
-  { id: 'west-access', label: 'West face access', from: 'west', to: 'pit-junction', defaultLength: 380, defaultSpeed: 25, width: 13, bend: -1, defaultSurface: 'gravel', defaultDrainage: 50, defaultCondition: 20 },
-  { id: 'ready-line', label: 'Ready line spur', from: 'ready', to: 'pit-junction', defaultLength: 180, defaultSpeed: 20, width: 12, bend: 1, defaultSurface: 'gravel', defaultDrainage: 60, defaultCondition: 15 },
-  { id: 'narrow-cut', label: 'Narrow cut', from: 'pit-junction', to: 'cut-top', defaultLength: 380, defaultSpeed: 25, width: 7, bend: 1, narrow: true, defaultSurface: 'clay', defaultDrainage: 30, defaultCondition: 25 },
+  { id: 'north-access', label: 'North pit access', from: 'north', to: 'pit-junction', defaultLength: 340, defaultSpeed: 25, width: 14, bend: -1, defaultSurface: 'gravel', defaultDrainage: 50, defaultCondition: 20 },
+  { id: 'west-access', label: 'West face access', from: 'west', to: 'pit-junction', defaultLength: 380, defaultSpeed: 25, width: 14, bend: -1, defaultSurface: 'gravel', defaultDrainage: 50, defaultCondition: 20 },
+  { id: 'ready-line', label: 'Ready line spur', from: 'ready', to: 'pit-junction', defaultLength: 180, defaultSpeed: 20, width: 14, bend: -1, defaultSurface: 'gravel', defaultDrainage: 60, defaultCondition: 15 },
+  { id: 'narrow-cut', label: 'Narrow cut', from: 'pit-junction', to: 'cut-top', defaultLength: 380, defaultSpeed: 25, width: 7, bend: -1, narrow: true, defaultSurface: 'clay', defaultDrainage: 30, defaultCondition: 25 },
   { id: 'crusher-approach', label: 'Crusher approach', from: 'cut-top', to: 'crusher', defaultLength: 340, defaultSpeed: 30, width: 14, bend: -1, defaultSurface: 'rock', defaultDrainage: 80, defaultCondition: 15 },
   { id: 'ring-south', label: 'South ring road', from: 'pit-junction', to: 'south-bend', defaultLength: 560, defaultSpeed: 30, width: 14, bend: -1, defaultSurface: 'rock', defaultDrainage: 70, defaultCondition: 20 },
-  { id: 'ring-east', label: 'East ring road', from: 'south-bend', to: 'crusher', defaultLength: 600, defaultSpeed: 30, width: 14, bend: -1, defaultSurface: 'rock', defaultDrainage: 70, defaultCondition: 20 },
-  { id: 'waste-haul', label: 'Waste haul road', from: 'cut-top', to: 'waste', defaultLength: 350, defaultSpeed: 25, width: 13, bend: 1, defaultSurface: 'clay', defaultDrainage: 40, defaultCondition: 30 },
+  { id: 'ring-east', label: 'East ring road', from: 'south-bend', to: 'crusher', defaultLength: 600, defaultSpeed: 30, width: 14, bend: 1, defaultSurface: 'rock', defaultDrainage: 70, defaultCondition: 20 },
+  { id: 'waste-haul', label: 'Waste haul road', from: 'cut-top', to: 'waste', defaultLength: 350, defaultSpeed: 25, width: 14, bend: -1, defaultSurface: 'clay', defaultDrainage: 40, defaultCondition: 30 },
 ];
 
 export const segmentById = Object.fromEntries(segments.map((s) => [s.id, s])) as Record<SegmentId, SegmentSpec>;
 export const loaderIds: LoaderId[] = ['north', 'west'];
 export const segmentIds = segments.map((s) => s.id);
 
-/** Places where trucks are loaded or tip. Each has bays, entered one truck per bay, and a holding area beside it. */
+/** Places where trucks are loaded or tip. Each has bays, entered one truck at a time. */
 export type ServicePoint = LoaderId | 'crusher' | 'waste';
 export const servicePoints: ServicePoint[] = ['north', 'west', 'crusher', 'waste'];
 export const isServicePoint = (n: NodeId | null): n is ServicePoint => n === 'north' || n === 'west' || n === 'crusher' || n === 'waste';
-/** Places at the end of a single road: a truck turns around there, so it passes through the bay area. */
-export const isDeadEnd = (n: NodeId) => n === 'north' || n === 'west' || n === 'waste' || n === 'ready';
+/** Places with stands where trucks park or are served: the service points and the ready line. */
+export type StandArea = ServicePoint | 'ready';
+export const isStandArea = (n: NodeId | null): n is StandArea => isServicePoint(n) || n === 'ready';
 /** The road that serves a loading face, leaving the face in its forward direction. */
 export const accessRoad: Record<LoaderId, SegmentId> = { north: 'north-access', west: 'west-access' };
 
-/** A truck's standing position off the road. Heading uses the same convention as pointOnLeg (forward = sin, cos). */
-export interface Stand { x: number; z: number; y: number; heading: number }
+/** A position and heading in plan. Heading uses the pointOnLeg convention (forward = sin, cos). */
+export interface Pose { x: number; z: number; heading: number }
+/** A truck's standing position off the road. */
+export interface Stand extends Pose { y: number }
+type Point = { x: number; z: number };
+export type Outline = [Point, Point, Point, Point];
+
+/**
+ * Plan outline of the generic haul truck as the scene draws it at Cat 745 scale, in metres from its origin (on the
+ * ground, centred across the truck): ± `half` across, `front` ahead and `rear` behind. These are the extents of the
+ * drawn wheels, frame, and dump-body canopy, checked against the scene geometry by a test; with the body fully raised
+ * its tail reaches `tippedRear` behind. Other models are drawn at their `drawScale`. Not a manufacturer dimension.
+ */
+export const TRUCK_BODY = { front: 6.25, rear: 4.8, half: 3.225, tippedRear: 6.45 } as const;
+/** Clear space the layout keeps between truck bodies, metres. */
+export const CLEARANCE = 0.5;
+/** Distance from a two-way road's centreline to the middle of each lane (keep right): a body width plus clearance apart. */
+export const LANE = 3.5;
+
+/** The four corners of a truck body at `pose`; `raised` (0 to 1) is how far its dump body is tipped. */
+export function outline(pose: Pose, scale = 1, raised = 0): Outline {
+  const fx = Math.sin(pose.heading), fz = Math.cos(pose.heading);
+  const f = TRUCK_BODY.front * scale, h = TRUCK_BODY.half * scale;
+  const r = (TRUCK_BODY.rear + (TRUCK_BODY.tippedRear - TRUCK_BODY.rear) * Math.max(0, Math.min(1, raised))) * scale;
+  const at = (a: number, b: number) => ({ x: pose.x + fx * a + fz * b, z: pose.z + fz * a - fx * b });
+  return [at(f, h), at(f, -h), at(-r, -h), at(-r, h)];
+}
+
+/** Clear distance between two bodies along their best separating axis: negative when they overlap, by that much. */
+export function gapBetween(a: Outline, b: Outline) {
+  let best = -Infinity;
+  for (const poly of [a, b]) for (let i = 0; i < 4; i++) {
+    const p = poly[i], q = poly[(i + 1) % 4];
+    const nx = q.z - p.z, nz = p.x - q.x, l = Math.hypot(nx, nz);
+    let amin = Infinity, amax = -Infinity, bmin = Infinity, bmax = -Infinity;
+    for (const c of a) { const v = (c.x * nx + c.z * nz) / l; amin = Math.min(amin, v); amax = Math.max(amax, v); }
+    for (const c of b) { const v = (c.x * nx + c.z * nz) / l; bmin = Math.min(bmin, v); bmax = Math.max(bmax, v); }
+    best = Math.max(best, bmin - amax, amin - bmax);
+  }
+  return best;
+}
+
 const unit = (x: number, z: number) => { const l = Math.hypot(x, z); return { x: x / l, z: z / l }; };
 /** Where tipping trucks reverse to: the crusher hopper and the dump edge. Shared with the scene's plant and stockpile. */
-export const tipPoints = { crusher: { x: nodes.crusher.x + 22, z: nodes.crusher.z }, waste: { x: nodes.waste.x + 34, z: nodes.waste.z - 30 } };
+export const tipPoints = { crusher: { x: nodes.crusher.x + 28, z: nodes.crusher.z }, waste: { x: nodes.waste.x + 34, z: nodes.waste.z - 30 } };
 const toDump = unit(tipPoints.waste.x - nodes.waste.x, tipPoints.waste.z - nodes.waste.z);
 /** Side-by-side spacing of the two dump bays, metres. */
-export const DUMP_BAY_SPACING = 11;
+export const DUMP_BAY_SPACING = 14;
+/** Service bays under the shelter at the ready line. */
+export const SERVICE_BAYS = 2;
+
+/**
+ * The ready line: places around the turning area at the end of the spur, nose in, each truck on its own place. The
+ * first SERVICE_BAYS places are the service bays under the shelter. Illustrative layout, not a surveyed site.
+ */
+const READY_RADIUS = 34, READY_FIRST = -5 * Math.PI / 180, READY_STEP = 15.5 * Math.PI / 180;
+function readyPlace(place: number): Stand {
+  const n = nodes.ready, angle = READY_FIRST + place * READY_STEP;
+  return { x: n.x + Math.sin(angle) * READY_RADIUS, z: n.z + Math.cos(angle) * READY_RADIUS, y: n.y, heading: angle + Math.PI };
+}
+/** Ready-line parking: one place per truck index. */
+export const readySlot = (index: number): Stand => readyPlace(SERVICE_BAYS + index);
+/** A service bay under the shelter. */
+export const serviceSlot = (slot: number): Stand => readyPlace(slot);
 
 /**
  * Bays, in plan. Illustrative layout, not a surveyed site. The crusher pocket sits in front of the hopper, clear of
- * traffic turning at the plant; the dump has bays side by side; a face's loading position is the end of its road,
- * facing out (the truck reverses in), so loaders are handled by the engine from the road geometry.
+ * traffic passing through the plant junction; the dump has
+ * bays side by side; a face's loading position is the end of its road, facing out (the truck reverses in), and the
+ * service bays are on the ready line.
  */
-export function bayStand(node: 'crusher' | 'waste', slot: number): Stand {
-  if (node === 'crusher') return { x: nodes.crusher.x + 12, z: nodes.crusher.z, y: nodes.crusher.y, heading: -Math.PI / 2 };
+export function bayStand(node: 'crusher' | 'waste' | 'ready', slot: number): Stand {
+  if (node === 'ready') return serviceSlot(slot);
+  if (node === 'crusher') return { x: nodes.crusher.x + 18, z: nodes.crusher.z, y: nodes.crusher.y, heading: -Math.PI / 2 };
   const side = (slot - 0.5) * DUMP_BAY_SPACING;
-  return { x: nodes.waste.x + toDump.x * 10 - toDump.z * side, z: nodes.waste.z + toDump.z * 10 + toDump.x * side, y: nodes.waste.y, heading: Math.atan2(-toDump.x, -toDump.z) };
+  return { x: nodes.waste.x + toDump.x * 14 - toDump.z * side, z: nodes.waste.z + toDump.z * 14 + toDump.x * side, y: nodes.waste.y, heading: Math.atan2(-toDump.x, -toDump.z) };
 }
 
+/** Metres of road over which a truck moves between its lane and a stand at this place. */
+export const STAND_BLEND: Record<StandArea, number> = { north: 16, west: 16, crusher: 16, waste: 16, ready: 24 };
 /**
- * Holding areas: two rows of five parking slots, one per truck index, in the direction `angle` (radians, same
- * convention as headings) from the service point. Placed at least 24 m clear of every road at any configurable
- * length. Parked trucks face the service point so they can pull straight out.
+ * Where a truck waits to enter a service point or the ready line, metres before the node: the stand blend, a body
+ * length, and clearance, so a waiting truck is clear of every manoeuvre into or out of a stand. Checked by a test.
  */
-const holdingAreas: Record<ServicePoint, { angle: number; distance: number }> = {
-  north: { angle: Math.PI * 2 / 3, distance: 36 }, west: { angle: Math.PI / 3, distance: 36 },
-  crusher: { angle: Math.PI / 9, distance: 36 }, waste: { angle: Math.PI * 7 / 6, distance: 30 },
-};
-export const HOLDING_SPACING = 9, HOLDING_ROW_GAP = 14;
-export function holdingSlot(node: ServicePoint, index: number): Stand {
-  const n = nodes[node], area = holdingAreas[node];
-  const out = { x: Math.sin(area.angle), z: Math.cos(area.angle) }, across = { x: -out.z, z: out.x };
-  const col = (index % 5) - 2, row = Math.floor(index / 5) % 2;
-  const d = area.distance + row * HOLDING_ROW_GAP;
-  return { x: n.x + out.x * d + across.x * col * HOLDING_SPACING, z: n.z + out.z * d + across.z * col * HOLDING_SPACING, y: n.y, heading: area.angle + Math.PI };
-}
-/** Level ground under a holding area, for the terrain. */
-export function holdingPad(node: ServicePoint) {
-  const n = nodes[node], area = holdingAreas[node], d = area.distance + HOLDING_ROW_GAP / 2;
-  return { x: n.x + Math.sin(area.angle) * d, z: n.z + Math.cos(area.angle) * d, r: 2 * HOLDING_SPACING + 8, y: n.y };
-}
-
-/** Ready-line parking, one slot per truck index. */
-export function readySlot(index: number): Stand {
-  const n = nodes.ready;
-  return { x: n.x - 30 + (index % 5) * 15, z: n.z + 22 + Math.floor(index / 5) * 16, y: n.y, heading: Math.PI * 0.9 };
-}
-/** Service bay: two places under the shelter, then a row beside it. `rank` is the truck's place among those in service. */
-export function serviceSlot(rank: number): Stand {
-  const n = nodes.ready;
-  return { x: n.x + 52 + ((rank % 2) - 0.5) * 9, z: n.z + 22 + Math.floor(rank / 2) * 14, y: n.y, heading: Math.PI * 0.5 };
-}
+export const STAND_STOP: Record<StandArea, number> = { north: 30, west: 30, crusher: 30, waste: 30, ready: 38 };
 
 export function chord(seg: SegmentSpec) {
   const a = nodes[seg.from], b = nodes[seg.to];
@@ -189,6 +222,85 @@ export function pointOnLeg(leg: Leg, length: number, distance: number) {
   const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
   const heading = Math.atan2((b.x - a.x) * leg.dir, (b.z - a.z) * leg.dir);
   return { x, z, y: elevationAlong(leg.seg, length, along), heading, grade: legGrade(leg, length) };
+}
+
+/** A truck in its lane `distance` metres from `node` along a road that meets it, heading into the node or away from it. */
+export function lanePose(seg: SegmentId, length: number, node: NodeId, distance: number, inbound: boolean): Pose {
+  const away = pointOnLeg({ seg, dir: segmentById[seg].from === node ? 1 : -1 }, length, distance);
+  const heading = inbound ? away.heading + Math.PI : away.heading;
+  const lane = segmentById[seg].narrow ? 0 : LANE;
+  return { x: away.x - Math.cos(heading) * lane, z: away.z + Math.sin(heading) * lane, heading };
+}
+
+/** Roads meeting at each node. */
+export const roadsAt = Object.fromEntries((Object.keys(nodes) as NodeId[]).map((n) => [n, segments.filter((s) => s.from === n || s.to === n).map((s) => s.id)])) as Record<NodeId, SegmentId[]>;
+
+/**
+ * Never stop closer to a node than this, metres: clear of another truck turning through the node, including as the
+ * scene draws it between simulated seconds.
+ */
+const MIN_STOP = 20;
+/** How far each node's zone reaches back along each road that meets it, metres. */
+export type Zones = Record<NodeId, Partial<Record<SegmentId, number>>>;
+const zoneCache = new Map<string, Zones>();
+
+/**
+ * Each node's zone, in metres back along each road that meets it. Trucks stop at its edge and move inside it one at
+ * a time, so trucks waiting on different roads, crossing, entering, or leaving a stand never meet; a leaving truck
+ * frees it at the same distance out. Where roads meet, the zone reaches the distance beyond which a truck in either
+ * lane of that road is at least CLEARANCE from a truck anywhere in either lane of every other road there, so it
+ * follows the configured lengths (roads that leave a junction side by side give it a longer zone). At a service point
+ * or the ready line it is at least STAND_STOP, clear of every manoeuvre into and out of the stands.
+ */
+export function zones(roads: Record<SegmentId, { length: number }>): Zones {
+  const key = segmentIds.map((id) => roads[id].length).join('|');
+  const cached = zoneCache.get(key);
+  if (cached) return cached;
+  const result = {} as Zones;
+  const CELL = 16, near = 2 * Math.hypot(TRUCK_BODY.front, TRUCK_BODY.half);
+  for (const node of Object.keys(nodes) as NodeId[]) {
+    const ends = roadsAt[node];
+    const extent: Partial<Record<SegmentId, number>> = {};
+    if (ends.length > 1) {
+      // Bodies in both lanes every metre along every road here, indexed by grid cell.
+      const samples = new Map<SegmentId, { d: number; p: Pose; o: Outline }[]>();
+      const grid = new Map<string, { id: SegmentId; p: Pose; o: Outline }[]>();
+      for (const id of ends) {
+        const list: { d: number; p: Pose; o: Outline }[] = [];
+        for (let d = 0; d <= roads[id].length; d += 1) for (const inbound of [true, false]) {
+          const p = lanePose(id, roads[id].length, node, d, inbound), o = outline(p);
+          list.push({ d, p, o });
+          const cell = `${Math.floor(p.x / CELL)},${Math.floor(p.z / CELL)}`;
+          if (!grid.has(cell)) grid.set(cell, []);
+          grid.get(cell)!.push({ id, p, o });
+        }
+        samples.set(id, list);
+      }
+      for (const id of ends) {
+        let reach = 0;
+        // Furthest first: the first body that touches another road's body sets the zone.
+        for (const a of [...samples.get(id)!].reverse()) {
+          const cx = Math.floor(a.p.x / CELL), cz = Math.floor(a.p.z / CELL);
+          let hit = false;
+          for (let i = -1; i <= 1 && !hit; i++) for (let j = -1; j <= 1 && !hit; j++) {
+            for (const b of grid.get(`${cx + i},${cz + j}`) ?? []) {
+              if (b.id === id || Math.abs(a.p.x - b.p.x) > near || Math.abs(a.p.z - b.p.z) > near) continue;
+              if (gapBetween(a.o, b.o) < CLEARANCE) { hit = true; break; }
+            }
+          }
+          if (hit) { reach = a.d; break; }
+        }
+        extent[id] = Math.ceil(reach) + 1;
+      }
+    }
+    result[node] = Object.fromEntries(ends.map((id) => {
+      const shared = extent[id] ?? 0;
+      return [id, Math.max(isStandArea(node) ? STAND_STOP[node] : MIN_STOP, shared)];
+    }));
+  }
+  if (zoneCache.size > 50) zoneCache.clear();
+  zoneCache.set(key, result);
+  return result;
 }
 
 export interface RoadSettings {

@@ -17,7 +17,7 @@ export const phaseColor: Record<TruckPhase, string> = {
 
 export const waitLabels: Record<Exclude<WaitReason, null>, string> = {
   loader: 'waiting at the loader', unload: 'waiting for the tipping point', buffer: 'crusher buffer full',
-  cut: 'waiting for the narrow cut', traffic: 'following traffic', 'no-route': 'no open route', 'no-material': 'no material at its face',
+  cut: 'waiting for the narrow cut', junction: 'giving way to another truck', traffic: 'following traffic', 'no-route': 'no open route', 'no-material': 'no material at its face',
 };
 
 export const timeLabels: Record<keyof TruckTime, { label: string; color: string }> = {
@@ -39,9 +39,9 @@ export function truckTask(t: SimTruck, state?: SimState) {
   const load = t.material === 'waste' ? 'Unsuitable material' : t.material === 'ore' ? 'Ore' : '';
   const base = t.phase === 'hauling' || t.phase === 'waiting-unload' || t.phase === 'unloading' ? `${load} to ${where}`
     : t.phase === 'loading' ? `${load || 'Loading'} at ${where}`
-      : t.phase === 'returning' && t.destination === 'ready' ? 'To the service bay'
+      : t.phase === 'returning' && t.destination === 'ready' ? t.service === 'due' ? 'To the service bay' : 'To the ready line'
         : t.phase === 'returning' || t.phase === 'approaching' ? `Empty to ${where}`
-          : t.holding && !t.route ? `In the ${nodes[t.node].label} holding area` : `At ${nodes[t.node].label}`;
+          : `At ${nodes[t.node].label}`;
   const service = t.service === 'due' && t.destination !== 'ready' ? ' · service due' : '';
   return t.wait && t.wait !== 'loader' && t.wait !== 'unload' ? `${base} · ${waitLabels[t.wait]}${service}` : base + service;
 }

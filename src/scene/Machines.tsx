@@ -3,81 +3,18 @@ import type { RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { modelOf, truckPose } from '../simulator/engine';
-import { tipSeconds } from '../simulator/equipment';
-import type { SimState, SimTruck } from '../simulator/model';
+import { drawnPose, modelOf } from '../simulator/engine';
 import type { Motion } from '../simulator/useSimulator';
 import { nodes } from '../simulator/site';
 import type { LoaderId } from '../simulator/site';
 import { PartBuilder, softSprite } from './geometry';
+import { BED_PIVOT, buildTruck, GLASS, GREY, IRON, PAINT, PAINT_DARK, STEEL, WHEEL_RADIUS, WHEELS } from './truckGeometry';
 
 export const MAX_FLEET = 10;
 export type Anchors = Map<string, THREE.Vector3>;
 
-const PAINT = '#e3a52c', PAINT_DARK = '#c58a1f', STEEL = '#3a3c3a', IRON = '#262725', GLASS = '#22343a', GREY = '#8a8c86';
 const ROAD_Y = 0.16;
 const oreColor = new THREE.Color('#a3896a'), wasteColor = new THREE.Color('#6f5a43');
-const WHEEL_RADIUS = 1.32;
-const BED_PIVOT = new THREE.Vector3(0, 2.75, -4.35);
-const WHEELS: [number, number][] = [[-2.55, 2.85], [2.55, 2.85], [-1.72, -2.65], [-2.72, -2.65], [1.72, -2.65], [2.72, -2.65]];
-
-/** Generic rigid-frame haul truck. Local +z is forward; origin on the ground. No manufacturer branding. */
-function buildTruck() {
-  const body = new PartBuilder()
-    .box([2.3, 0.8, 9.2], [0, 1.65, -0.2], IRON)
-    .box([4.4, 0.85, 1.0], [0, 1.45, -2.65], IRON)
-    .box([5.1, 0.42, 1.1], [0, 2.25, 4.45], PAINT_DARK)
-    .box([2.7, 1.7, 2.7], [0, 2.95, 3.15], PAINT)
-    .box([2.3, 1.35, 0.14], [0, 2.85, 4.55], '#1d1e1c')
-    .box([5.2, 0.24, 2.4], [0, 3.92, 3.35], PAINT)
-    .box([1.95, 1.75, 2.05], [-1.5, 4.95, 3.25], PAINT)
-    .box([1.7, 0.95, 0.06], [-1.5, 5.25, 4.29], GLASS)
-    .box([0.06, 0.95, 1.65], [-2.49, 5.25, 3.25], GLASS)
-    .box([0.06, 0.95, 1.65], [-0.51, 5.25, 3.25], GLASS)
-    .box([2.15, 0.14, 2.25], [-1.5, 5.89, 3.25], PAINT_DARK)
-    .box([0.7, 1.05, 0.7], [1.55, 4.5, 2.7], GREY)
-    .cylinder(0.14, 0.14, 1.3, 6, [1.55, 5.6, 2.7], '#4d4e4a')
-    .box([5.0, 0.06, 0.06], [0, 4.85, 4.5], PAINT_DARK)
-    .box([0.06, 0.9, 0.06], [2.45, 4.4, 4.5], PAINT_DARK)
-    .box([0.06, 0.9, 0.06], [-2.45, 4.4, 4.5], PAINT_DARK)
-    .box([0.75, 0.08, 2.5], [2.25, 3.1, 4.75], GREY, [0.9, 0, 0])
-    .box([1.35, 0.22, 2.7], [-2.55, 2.95, 2.85], PAINT)
-    .box([1.35, 0.22, 2.7], [2.55, 2.95, 2.85], PAINT)
-    .box([0.5, 1.6, 0.5], [-1.15, 2.3, 2.85], GREY)
-    .box([0.5, 1.6, 0.5], [1.15, 2.3, 2.85], GREY)
-    .box([0.35, 0.35, 0.35], [-1.5, 6.07, 3.25], '#e7782d')
-    .build();
-  // Open-topped dump body: floor, flared side walls, bulkhead, and canopy over the cab.
-  const bed = new PartBuilder()
-    .box([5.3, 0.32, 8.1], [0, 0.0, 3.85], PAINT_DARK)
-    .box([5.0, 0.06, 7.8], [0, 0.19, 3.85], '#8a6a36')
-    .box([0.22, 2.25, 8.1], [-2.72, 1.2, 3.85], PAINT, [0, 0, 0.1])
-    .box([0.22, 2.25, 8.1], [2.72, 1.2, 3.85], PAINT, [0, 0, -0.1])
-    .box([0.42, 0.24, 8.2], [-2.86, 2.32, 3.85], PAINT_DARK)
-    .box([0.42, 0.24, 8.2], [2.86, 2.32, 3.85], PAINT_DARK)
-    .box([5.9, 2.7, 0.3], [0, 1.5, 7.85], PAINT)
-    .box([5.9, 0.24, 2.9], [0, 2.95, 9.15], PAINT_DARK)
-    .box([0.16, 2.0, 0.22], [-3.0, 1.15, 1.6], PAINT_DARK).box([0.16, 2.0, 0.22], [3.0, 1.15, 1.6], PAINT_DARK)
-    .box([0.16, 2.0, 0.22], [-3.0, 1.15, 4.0], PAINT_DARK).box([0.16, 2.0, 0.22], [3.0, 1.15, 4.0], PAINT_DARK)
-    .box([0.16, 2.0, 0.22], [-3.0, 1.15, 6.4], PAINT_DARK).box([0.16, 2.0, 0.22], [3.0, 1.15, 6.4], PAINT_DARK)
-    .box([5.4, 0.5, 0.4], [0, 0.35, -0.05], STEEL)
-    .build();
-  // Hollow-bed interior is suggested by a darker floor; the load sits on top of it.
-  const load = new PartBuilder().taper([5.0, 1.7, 7.3], [0, 0.85, 0], '#8e7553', [0.62, 0.8]).build();
-  const lights = new PartBuilder()
-    .box([0.55, 0.28, 0.08], [-1.75, 3.35, 4.56], '#fff3cf').box([0.55, 0.28, 0.08], [1.75, 3.35, 4.56], '#fff3cf')
-    .box([0.3, 0.3, 0.3], [-1.5, 6.07, 3.25], '#ffb347')
-    .build();
-  const wheel = new PartBuilder()
-    .cylinder(WHEEL_RADIUS, WHEEL_RADIUS, 0.92, 22, [0, 0, 0], '#1f201e', [0, 0, Math.PI / 2])
-    .cylinder(WHEEL_RADIUS * 0.9, WHEEL_RADIUS * 0.9, 0.96, 22, [0, 0, 0], '#2a2b28', [0, 0, Math.PI / 2])
-    .cylinder(0.72, 0.72, 0.98, 10, [0, 0, 0], '#b9892e', [0, 0, Math.PI / 2])
-    .box([0.98, 0.16, 0.5], [0, WHEEL_RADIUS - 0.04, 0], '#1a1a18')
-    .build();
-  return { body, bed, load, lights, wheel };
-}
-
-
 
 interface FleetProps {
   motionRef: RefObject<Motion>;
@@ -91,50 +28,16 @@ interface FleetProps {
 }
 
 const m = new THREE.Matrix4(), bedM = new THREE.Matrix4(), tmp = new THREE.Matrix4(), loadM = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), euler = new THREE.Euler(0, 0, 0, 'YXZ');
-/** The smaller Cat 730 is drawn a little smaller than the 745. */
-const modelScale = { '745': 1, '730': 0.88 } as const;
 const identity = new THREE.Quaternion(), loadOffset = new THREE.Vector3(0, 0.25, 3.85), loadScale = new THREE.Vector3(1, 1, 1);
 const xAxis = new THREE.Vector3(1, 0, 0);
 const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
-const smooth = (edge0: number, edge1: number, x: number) => { const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0))); return t * t * (3 - 2 * t); };
 const angleLerp = (a: number, b: number, t: number) => { const d = ((b - a) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI; return a + d * t; };
-
-/** Where tipping trucks reverse to: the crusher hopper or the waste-dump edge. */
-export const tipTargets = { crusher: { x: nodes.crusher.x + 22, z: nodes.crusher.z }, waste: { x: nodes.waste.x + 34, z: nodes.waste.z - 30 } };
-
-interface Pose { x: number; y: number; z: number; heading: number; pitch: number; tilt: number; fill: number }
-
-/**
- * Engine position (lanes, bays, holding areas, ready line: see truckPose) plus the tipping manoeuvre: a truck
- * reverses straight back from its bay, which faces away from the hopper or the dump edge, and pulls forward again.
- */
-function visualPose(t: SimTruck, state: SimState): Pose {
-  const c = state.config;
-  const pose = truckPose(t, c, state.trucks);
-  let { x, z } = pose;
-  const { y, heading } = pose;
-  const pitch = Math.atan(pose.grade / 100);
-  const model = modelOf(t);
-  let tilt = 0, fill = t.payload / model.ratedPayload;
-  if (t.phase === 'unloading' && (t.destination === 'crusher' || t.destination === 'waste')) {
-    const progress = Math.min(1, t.phaseSeconds / tipSeconds(model, c.tipSpot));
-    const tip = tipTargets[t.destination];
-    const turn = smooth(0, 0.2, progress) * (1 - smooth(0.88, 1, progress));
-    const reach = Math.hypot(tip.x - x, tip.z - z);
-    const back = turn * Math.max(0, reach - 12);
-    x -= Math.sin(heading) * back; z -= Math.cos(heading) * back;
-    const tipping = Math.max(0, Math.min(1, (progress - 0.22) / 0.62));
-    tilt = Math.sin(tipping * Math.PI) * 0.92;
-    fill *= 1 - smooth(0.32, 0.68, tipping);
-  }
-  return { x, y, z, heading, pitch, tilt, fill };
-}
 
 /** Blended pose of one truck for this animation frame (used by the follow camera). */
 export function fleetPose(motion: Motion, index: number) {
   const b = motion.to.trucks[index];
   const a = motion.from.trucks[index]?.id === b.id ? motion.from.trucks[index] : b;
-  const pb = visualPose(b, motion.to), pa = a === b ? pb : visualPose(a, motion.from);
+  const pb = drawnPose(b, motion.to), pa = a === b ? pb : drawnPose(a, motion.from);
   const k = Math.hypot(pb.x - pa.x, pb.z - pa.z) < 40 ? motion.alpha : 1;
   return { x: pa.x + (pb.x - pa.x) * k, y: pa.y + (pb.y - pa.y) * k, z: pa.z + (pb.z - pa.z) * k, heading: angleLerp(pa.heading, pb.heading, k) };
 }
@@ -163,7 +66,7 @@ export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hover
     for (let i = 0; i < count; i++) {
       const b = to.trucks[i];
       const a = from.trucks[i] && from.trucks[i].id === b.id ? from.trucks[i] : b;
-      const pb = visualPose(b, to), pa = a === b ? pb : visualPose(a, from);
+      const pb = drawnPose(b, to), pa = a === b ? pb : drawnPose(a, from);
       // Blend neighbouring seconds; a jump longer than a second of travel snaps instead of gliding across the site.
       const near = Math.hypot(pb.x - pa.x, pb.z - pa.z) < 40;
       const k = near ? alpha : 1;
@@ -174,7 +77,7 @@ export const Fleet = memo(function Fleet({ motionRef, fleetSize, selected, hover
       const fill = pa.fill + (pb.fill - pa.fill) * k;
       const speed = a.speed + (b.speed - a.speed) * k;
       q.setFromEuler(euler.set(-pitch, heading, 0));
-      s.setScalar(modelScale[b.model]);
+      s.setScalar(modelOf(b).drawScale);
       m.compose(v.set(px, py + ROAD_Y, pz), q, s);
       body.current.setMatrixAt(i, m);
       lights.current.setMatrixAt(i, m);

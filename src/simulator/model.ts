@@ -1,10 +1,10 @@
 import { surfaceIds, surfaces, truckModelIds, truckModels } from './equipment.ts';
 import type { FaceLoading, LoadPlan, SpeedLimit, SurfaceId, TruckModelId } from './equipment.ts';
 import { lengthLimits, loaderIds, nodes, segmentById, segmentIds, segments } from './site.ts';
-import type { Leg, LoaderId, NodeId, RoadSettings, SegmentId, ServicePoint } from './site.ts';
+import type { Leg, LoaderId, NodeId, RoadSettings, SegmentId, StandArea } from './site.ts';
 
 /** Bump when the step function changes in a way that would alter replayed outcomes. */
-export const ENGINE_VERSION = 4;
+export const ENGINE_VERSION = 5;
 export const MAX_TRUCKS = 10;
 
 export interface TruckSpec {
@@ -57,7 +57,7 @@ export interface SimConfig {
 
 export type TruckPhase = 'unassigned' | 'returning' | 'approaching' | 'loading' | 'hauling' | 'waiting-unload' | 'unloading' | 'unavailable';
 export const truckPhases: readonly TruckPhase[] = ['unassigned', 'returning', 'approaching', 'loading', 'hauling', 'waiting-unload', 'unloading', 'unavailable'];
-export type WaitReason = 'loader' | 'unload' | 'buffer' | 'cut' | 'traffic' | 'no-route' | 'no-material' | null;
+export type WaitReason = 'loader' | 'unload' | 'buffer' | 'cut' | 'junction' | 'traffic' | 'no-route' | 'no-material' | null;
 export type Material = 'ore' | 'waste';
 export type ServiceState = 'none' | 'due' | 'in' | 'done';
 
@@ -111,10 +111,8 @@ export interface SimTruck {
   plan: LoadPlan | null;
   service: ServiceState;
   serviceStart: number;
-  /** The bay this truck holds, from entering it until it has pulled clear (or moved aside). */
-  bay: { node: ServicePoint; slot: number } | null;
-  /** The service point whose holding area this truck is parked in (or pulling out of), off the road. */
-  holding: ServicePoint | null;
+  /** The bay this truck holds, from entering it until it has pulled clear of the place's zone. */
+  bay: { node: StandArea; slot: number } | null;
   time: TruckTime;
 }
 

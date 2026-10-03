@@ -315,7 +315,8 @@ function LabelProjector({ anchors, layer, motionRef, selected }: { anchors: Anch
           if (status) status.textContent = phaseLabels[truck.phase];
         }
       }
-      const priority = id === selected ? 3 : truck ? 2 : el.dataset.kind === 'machine' ? 2.5 : 1;
+      // The selected truck, then the job's core places, machines, and trucks; other place names give way.
+      const priority = id === selected ? 3 : el.dataset.kind === 'core' ? 2.6 : el.dataset.kind === 'machine' ? 2.5 : truck ? 2 : 1;
       items.push({ el, x, y, depth: v.z, priority });
     }
     items.sort((p, q) => q.priority - p.priority || p.depth - q.depth);
@@ -324,10 +325,12 @@ function LabelProjector({ anchors, layer, motionRef, selected }: { anchors: Anch
     placed.length = 0;
     items.forEach((item, i) => {
       const [w, h] = sizes[i];
-      const box = { x: item.x - w / 2, y: item.y - h, w, h };
+      // Kept whole inside the stage: a place near the edge keeps its label readable rather than cut off.
+      const x = Math.min(size.width - w / 2 - 6, Math.max(w / 2 + 6, item.x)), y = Math.max(h + 6, item.y);
+      const box = { x: x - w / 2, y: y - h, w, h };
       const overlaps = placed.some((p) => box.x < p.x + p.w + 4 && box.x + box.w + 4 > p.x && box.y < p.y + p.h + 3 && box.y + box.h + 3 > p.y);
       const show = !overlaps || item.priority >= 3;
-      item.el.style.transform = `translate3d(${Math.round(item.x)}px, ${Math.round(item.y)}px, 0) translate(-50%, -100%)`;
+      item.el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) translate(-50%, -100%)`;
       item.el.style.visibility = 'visible';
       item.el.style.opacity = show ? '1' : '0';
       item.el.style.pointerEvents = show ? '' : 'none';
@@ -392,12 +395,12 @@ export const World = memo(function World(props: Props) {
       </button>)}
       <span data-anchor="E-north" data-kind="machine" className="scene-label machine"><b>E-01</b><span>North excavator</span></span>
       <span data-anchor="E-west" data-kind="machine" className="scene-label machine"><b>E-02</b><span>West excavator</span></span>
-      <span data-anchor="north" className="scene-label zone">North pit</span>
-      <span data-anchor="west" className="scene-label zone">West face</span>
-      <span data-anchor="crusher" className="scene-label zone">Primary crusher</span>
+      <span data-anchor="north" data-kind="core" className="scene-label zone">North pit</span>
+      <span data-anchor="west" data-kind="core" className="scene-label zone">West face</span>
+      <span data-anchor="crusher" data-kind="core" className="scene-label zone">Primary crusher</span>
       <span data-anchor="product" className="scene-label zone">Product stockpile</span>
-      <span data-anchor="waste" className="scene-label zone">Waste dump</span>
-      <span data-anchor="ready" className="scene-label zone">Ready line · service bay</span>
+      <span data-anchor="waste" data-kind="core" className="scene-label zone">Waste dump</span>
+      <span data-anchor="ready" data-kind="core" className="scene-label zone">Ready line · service bay</span>
       <span data-anchor="soft-spot" className="scene-label zone warn">Soft spot</span>
       <span data-anchor="grader" data-kind="machine" className="scene-label machine"><b>G-01</b><span>Motor grader</span></span>
       <span data-anchor="ring" className="scene-label zone">Ring road</span>

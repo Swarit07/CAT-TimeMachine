@@ -6,7 +6,7 @@ import { GRADING, SOFT_SPOT } from '../simulator/equipment';
 import type { SurfaceId } from '../simulator/equipment';
 import type { SimConfig } from '../simulator/model';
 import type { Motion } from '../simulator/useSimulator';
-import { elevationAlong, holdingPad, nodes, segmentById, segments, segmentTable, servicePoints, tipPoints } from '../simulator/site';
+import { elevationAlong, nodes, segmentById, segments, segmentTable, serviceSlot, tipPoints } from '../simulator/site';
 import type { SegmentId } from '../simulator/site';
 import { grainTexture, noise2, PartBuilder, roadTexture, seeded } from './geometry';
 import type { Anchors } from './Machines';
@@ -39,9 +39,14 @@ export const WASTE_PILE = tipPoints.waste;
 const PADS = [
   { x: CRUSHER_HOPPER.x + 20, z: CRUSHER_HOPPER.z, r: 45, y: nodes.crusher.y }, { x: PRODUCT_PILE.x, z: PRODUCT_PILE.z, r: 60, y: nodes.crusher.y },
   { x: WASTE_PILE.x, z: WASTE_PILE.z, r: 75, y: nodes.waste.y }, { x: nodes.ready.x + 40, z: nodes.ready.z + 45, r: 60, y: nodes.ready.y },
-  // Holding areas beside each service point, where trucks that cannot leave park off the road.
-  ...servicePoints.map(holdingPad),
+  // The ready line's turning area, with every place around it.
+  { x: nodes.ready.x, z: nodes.ready.z, r: 48, y: nodes.ready.y },
 ];
+/** The service shelter spans the two service bays on the ready line. */
+const SHELTER = (() => {
+  const a = serviceSlot(0), b = serviceSlot(1);
+  return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, heading: Math.atan2(Math.sin(a.heading) + Math.sin(b.heading), Math.cos(a.heading) + Math.cos(b.heading)) };
+})();
 /** Declared, illustrative stockpile geometry assumptions. */
 export const BULK_DENSITY = 1.6;
 export const REPOSE_DEGREES = 37;
@@ -469,16 +474,20 @@ const Plant = memo(function Plant({ motionRef, lampsRef }: { motionRef: RefObjec
       .beam([h.x + 30, cy, h.z + 3], [h.x + 30, cy + 12, h.z + 1], [0.6, 0.6], '#5c5e59')
       .beam([(h.x + 30 + PRODUCT_PILE.x) / 2, cy, (h.z + PRODUCT_PILE.z) / 2], [(h.x + 30 + PRODUCT_PILE.x) / 2, cy + 17, (h.z + PRODUCT_PILE.z) / 2], [0.6, 0.6], '#5c5e59');
     const r = nodes.ready, ry = r.y;
-    b.box([64, 0.2, 30], [r.x + 4, ry + 0.18, r.z + 30], '#7f735f');
+    b.cylinder(44, 44, 0.2, 48, [r.x, ry + 0.18, r.z], '#7f735f');
     const ox = r.x + 70, oz = r.z + 62;
     // Site office, containers, a fuel tank, and an open-sided service shelter at the ready line.
     b.box([16, 3.6, 5.4], [ox, ry + 1.9, oz], '#d9d6cc').box([16.6, 0.3, 6], [ox, ry + 3.85, oz], '#6e7472')
       .box([2.6, 1.4, 0.08], [ox - 5, ry + 2.2, oz + 2.72], '#3a4a50').box([2.6, 1.4, 0.08], [ox, ry + 2.2, oz + 2.72], '#3a4a50').box([2.6, 1.4, 0.08], [ox + 5, ry + 2.2, oz + 2.72], '#3a4a50')
       .box([12, 2.6, 2.5], [ox + 14, ry + 1.35, oz - 1.4], '#3f6f8c').box([12, 2.6, 2.5], [ox + 14, ry + 1.35, oz + 1.4], '#b8613a')
       .cylinder(1.6, 1.6, 7.5, 16, [ox - 15, ry + 1.9, oz], '#cfcfc6', [0, 0, Math.PI / 2]);
-    const sx = r.x + 52, sz = r.z + 22;
-    for (const [dx, dz] of [[-9, -6], [9, -6], [-9, 6], [9, 6]]) b.box([0.5, 7, 0.5], [sx + dx, ry + 3.5, sz + dz], '#5c5e59');
-    b.box([20, 0.4, 14], [sx, ry + 7.1, sz], '#b8b3a8').box([20.4, 0.25, 0.3], [sx, ry + 6.6, sz + 7], '#e3a52c');
+    // Open-sided shelter over the two service bays: posts outside both trucks, roof above the cab and canopy.
+    const { x: sx, z: sz, heading: sh } = SHELTER;
+    const fx = Math.sin(sh), fz = Math.cos(sh), at = (along: number, across: number): [number, number] => [sx + fx * along + fz * across, sz + fz * along - fx * across];
+    for (const [along, across] of [[-8, -10], [-8, 10], [8, -10], [8, 10]]) { const [x, z] = at(along, across); b.box([0.5, 7, 0.5], [x, ry + 3.5, z], '#5c5e59'); }
+    b.box([21, 0.4, 17], [sx, ry + 7.1, sz], '#b8b3a8', [0, sh, 0]);
+    const [ex, ez] = at(8.5, 0);
+    b.box([21.4, 0.25, 0.3], [ex, ry + 6.6, ez], '#e3a52c', [0, sh, 0]);
     const lamps = new PartBuilder();
     const towers: [number, number, number][] = [[nodes.north.x + 40, nodes.north.z + 34, nodes.north.y], [nodes.west.x + 44, nodes.west.z - 30, nodes.west.y], [c.x - 30, c.z + 44, cy], [nodes.waste.x - 34, nodes.waste.z + 20, nodes.waste.y]];
     for (const [x, z, y] of towers) {
@@ -534,7 +543,7 @@ export const Terrain = memo(function Terrain({ config, motionRef, anchors, lamps
     anchors.set('crusher', new THREE.Vector3(CRUSHER_HOPPER.x + 22, n.crusher.y + 30, CRUSHER_HOPPER.z));
     anchors.set('product', new THREE.Vector3(PRODUCT_PILE.x, n.crusher.y + 32, PRODUCT_PILE.z));
     anchors.set('waste', new THREE.Vector3(WASTE_PILE.x, n.waste.y + 28, WASTE_PILE.z));
-    anchors.set('ready', new THREE.Vector3(n.ready.x + 4, n.ready.y + 12, n.ready.z + 30));
+    anchors.set('ready', new THREE.Vector3(n.ready.x + 20, n.ready.y + 12, n.ready.z + 4));
     const length = shape['ring-south'].length;
     const ring = segmentTable('ring-south', length).points;
     const mid = ring[Math.floor(ring.length * 0.6)];
