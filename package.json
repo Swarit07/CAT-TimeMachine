@@ -3,23 +3,28 @@
   "private": true,
   "version": "0.4.1",
   "type": "module",
-  "description": "A 3D quarry simulator with a memory: talk to the jobsite, replay any second, and ask why production was down. Built for the UIUC Product Hackathon (Cat Track: Memory for Physical AI).",
+  "description": "Cat Track: a 3D quarry simulator with a memory (talk to the jobsite, replay any second, ask why production was down). 1st place, UIUC Product Hackathon 2026, Caterpillar challenge 'Cat Track: Memory for Physical AI'.",
   "license": "MIT",
+  "homepage": "https://github.com/Swarit07/ProductSpaceHackathon#readme",
   "repository": {
     "type": "git",
     "url": "https://github.com/Swarit07/ProductSpaceHackathon.git"
   },
   "keywords": [
+    "hackathon-project",
+    "uiuc",
+    "product-space",
+    "caterpillar-challenge",
     "simulation",
     "digital-twin",
     "jobsite",
-    "mining",
     "quarry",
     "threejs",
     "react-three-fiber",
+    "typescript",
+    "vite",
     "mcp",
-    "hackathon",
-    "memory"
+    "model-context-protocol"
   ],
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",

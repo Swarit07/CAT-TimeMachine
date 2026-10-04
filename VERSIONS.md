@@ -102,5 +102,17 @@ Day answers come with buttons:
 - New README with screenshots, quick start, things to try, architecture, and data notes.
 - MIT `LICENSE` and `CONTRIBUTING.md`.
 - Package metadata filled in.
-- The original briefs and build notes moved to `docs/build-log/` with an index.
+- The original briefs and build notes moved out of the root (now `docs/process/`).
 - A local file path removed from the notes.
+
+## Unreleased: hackathon context
+
+- The README now leads with the hackathon:
+  - the event, the format, and the sponsors;
+  - the challenge prompt, quoted verbatim;
+  - our 1st-place result;
+  - a build timeline taken from the commit history;
+  - what's real and what's simulated.
+- The original spec and build handoff are in `docs/process/`.
+- Internal notes and coding-agent instruction files are no longer published; they are kept locally and ignored by git.
+- Package metadata updated (description, homepage, keywords).

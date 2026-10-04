@@ -10,3 +10,9 @@ coverage/
 !.env.example
 .vercel/
 
+
+# Internal notes kept locally, not published
+_private/
+# Local coding-agent instructions (kept on this machine, not published)
+AGENTS.md
+CLAUDE.md
