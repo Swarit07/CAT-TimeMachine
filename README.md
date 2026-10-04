@@ -4,7 +4,7 @@
 
 **A 3D quarry simulator with a memory: talk to the jobsite, replay any second, and ask why production was down.**
 
-### 🏆 1st Place — TODO: track (Caterpillar Track or General Track) · UIUC Product Hackathon 2026 · hosted by Product Space UIUC · Challenge by Caterpillar
+### 🏆 1st Place · UIUC Product Hackathon 2026 · hosted by Product Space UIUC · Challenge by Caterpillar
 
 [![1st place](https://img.shields.io/badge/%F0%9F%8F%86_1st_place-UIUC_Product_Hackathon_2026-f3b23f)](#about-the-hackathon)
 [![Challenge](https://img.shields.io/badge/challenge-Cat_Track%3A_Memory_for_Physical_AI-24190a)](#the-challenge)
@@ -12,7 +12,7 @@
 ![Tests](https://img.shields.io/badge/tests-74_passing-8fd08a)
 ![Stack](https://img.shields.io/badge/stack-React_·_three.js_·_TypeScript-3178c6)
 
-**Devpost:** [CAT Time Machine](https://devpost.com/software/cat-time-machine) · **Demo video:** [YouTube](https://youtu.be/Bbg42CzStTQ) · **Live demo:** TODO: link
+**Devpost:** [CAT Time Machine](https://devpost.com/software/cat-time-machine) · **Demo video:** [YouTube](https://youtu.be/Bbg42CzStTQ)
 
 <img src="docs/images/hero.jpg" alt="The Cat Track app window surrounded by its features: site assistant, protest sit-ins, live site analytics, exact replay, weather, branching, auto re-routing, site database, MCP connector, shift handoff, notes import, and JSON/CSV export" width="900">
 
@@ -22,11 +22,11 @@
 
 ## About the hackathon
 
-- **The event:** **UIUC Product Hackathon, "Hack to the Future"** (*Dream It. Design It. Deliver It.*), hosted by **Product Space UIUC** at the University of Illinois Urbana-Champaign. Dates: TODO: event dates.
+- **The event:** **UIUC Product Hackathon, "Hack to the Future"** (*Dream It. Design It. Deliver It.*), hosted by **Product Space UIUC** at the University of Illinois Urbana-Champaign.
 - **The format:** a 48-hour, in-person **product** hackathon, open to UIUC students in teams and beginner-friendly. It is not a pure coding contest. Teams tackle a real-world product challenge revealed at the launch, build a solution with low/no-code or AI-assisted tools, and present it to a panel of industry professionals.
 - **Sponsors** (as listed on the [event's Devpost page](https://product-hackathon-uiuc.devpost.com/)): Caterpillar, Krasan Consulting, Noshbox, Hudson River Trading, Littlebird, Colosseum.
 - **Prize tracks:** General Track, Caterpillar Track, and Best Use of Littlebird.
-- **Our challenge:** we took on Caterpillar's challenge, **Cat Track: Memory for Physical AI**, and won **1st place** (TODO: track). This was a company-sponsored hackathon challenge, not a job application, and implies no affiliation with Caterpillar.
+- **Our challenge:** we took on Caterpillar's challenge, **Cat Track: Memory for Physical AI**, and won **1st place**. This was a company-sponsored hackathon challenge, not a job application, and implies no affiliation with Caterpillar.
 
 ## The challenge
 
@@ -128,7 +128,7 @@ All times are CDT on Saturday, October 3, 2026, taken from this repo's commit hi
 | 16:19 – 16:28 | The site assistant, protest sit-ins, the past-week site database with "why was production down?", the MCP server, and the site buttons | `v2-assistant`, `v3-site-db-mcp`, `v4-site-buttons` |
 | 17:00 | Submission deadline | |
 | 22:35 | After the event: layout fix and open-source preparation | `v4.1-public` |
-| TODO: date | 🏆 **1st Place, TODO: track** | |
+| Judging | 🏆 **1st Place** | |
 
 The first prototype is still built into the app: open it with `?view=prototype`.
 
@@ -208,10 +208,6 @@ Built by the **CAT Time Machine** team:
 - **Rony R**: [Devpost](https://devpost.com/ronith-raha)
 - **Ayaan Chawla**: [Devpost](https://devpost.com/recalculator)
 - **Swarit Sheel**: [GitHub](https://github.com/Swarit07) · [Devpost](https://devpost.com/Swarit07)
-
-TODO: GitHub/LinkedIn links for each teammate.
-
-**My contribution:** TODO: 1 to 2 sentences.
 
 ## Acknowledgements
 
