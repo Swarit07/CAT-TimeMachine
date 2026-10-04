@@ -9,7 +9,7 @@
 [![1st place](https://img.shields.io/badge/%F0%9F%8F%86_1st_place-UIUC_Product_Hackathon_2026-f3b23f)](#about-the-hackathon)
 [![Challenge](https://img.shields.io/badge/challenge-Cat_Track%3A_Memory_for_Physical_AI-24190a)](#the-challenge)
 [![License: MIT](https://img.shields.io/badge/license-MIT-8fd08a)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-74_passing-8fd08a)
+[![CI](https://github.com/Swarit07/cat-time-machine/actions/workflows/ci.yml/badge.svg)](https://github.com/Swarit07/cat-time-machine/actions/workflows/ci.yml)
 ![Stack](https://img.shields.io/badge/stack-React_·_three.js_·_TypeScript-3178c6)
 
 **Devpost:** [CAT Time Machine](https://devpost.com/software/cat-time-machine) · **Demo video:** [YouTube](https://youtu.be/Bbg42CzStTQ)
