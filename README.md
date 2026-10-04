@@ -205,7 +205,7 @@ VERSIONS.md           version history (each version is a git tag)
 Built by the **CAT Time Machine** team:
 
 - **Rehan Hashim**: [Devpost](https://devpost.com/rhashim2)
-- **Rony R**: [Devpost](https://devpost.com/ronith-raha)
+- **Rony Raha**: [Devpost](https://devpost.com/ronith-raha)
 - **Ayaan Chawla**: [Devpost](https://devpost.com/recalculator)
 - **Swarit Sheel**: [GitHub](https://github.com/Swarit07) · [Devpost](https://devpost.com/Swarit07)
 
