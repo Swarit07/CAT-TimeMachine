@@ -253,7 +253,13 @@ export function siteReport(state: SimState, target: FocusTarget): SiteReport {
   };
 }
 
-const sayReport = (r: SiteReport) => `${r.title}: ${r.rows.slice(0, 4).map(([k, v]) => `${k.toLowerCase()} ${v}`).join(' · ')}.${r.alert ? ` ${r.alert}` : ''}`;
+function sayReport(r: SiteReport, target?: FocusTarget) {
+  if (target?.kind === 'truck' && r.rows.length > 4) {
+    const v = Object.fromEntries(r.rows);
+    return `${target.id} is ${v.Doing} at ${v.Where}, ${v.Speed}, ${v.Payload === 'empty' ? 'empty' : `carrying ${v.Payload}`}. Delivered so far: ${v['Loads delivered']}.${r.alert ? ` ${r.alert}` : ''}`;
+  }
+  return `${r.title}: ${r.rows.slice(0, 4).map(([k, v]) => `${k.toLowerCase()} ${v}`).join(' · ')}.${r.alert ? ` ${r.alert}` : ''}`;
+}
 
 function focusOf(text: string, state: SimState): FocusTarget | null {
   const truck = truckIn(text, state);
@@ -410,7 +416,7 @@ export function interpret(input: string, ctx: Context): Reply {
     const target = focusOf(low, ctx.viewing);
     if (target) {
       const report = siteReport(ctx.viewing, target);
-      return { text: `${sayReport(report)} Live analytics are pinned on the map; they update as the shift runs.`, steps: [{ kind: 'focus', target }] };
+      return { text: `${sayReport(report, target)} ${target.kind === 'truck' ? 'The camera is following it; its card updates live.' : 'Live analytics are pinned on the map; they update as the shift runs.'}`, steps: [{ kind: 'focus', target }] };
     }
     if (/zoom|pan|go to|focus|take me|fly/.test(low)) return { text: 'Where to? I know the north pit, west face, crusher, waste dump, ready line, the roads, and each truck.', steps: [], suggestions: ['Zoom into the crusher', 'Show me the north pit', 'Show me T-03', 'Zoom out'] };
   }
@@ -462,7 +468,7 @@ export function interpret(input: string, ctx: Context): Reply {
   if (/hand-?off|handover|next shift/.test(low)) return { text: 'Here is the shift handoff, built from this run’s events, notes, and decisions.', steps: [{ kind: 'handoff' }] };
 
   const target = focusOf(low, ctx.viewing);
-  if (target) return { text: `${sayReport(siteReport(ctx.viewing, target))}`, steps: [{ kind: 'focus', target }] };
+  if (target) return { text: sayReport(siteReport(ctx.viewing, target), target), steps: [{ kind: 'focus', target }] };
   return { text: 'I didn’t catch that. I can change the shift (closures, protests, rain, routing, the grader), move the camera, and answer from the simulation and memory.', steps: [], suggestions: ['Help', ...STARTERS.slice(0, 3)] };
 }
 

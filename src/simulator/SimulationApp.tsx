@@ -56,6 +56,16 @@ export default function SimulationApp() {
   const sim = useSimulator(notify);
   const { frame, live, mode } = sim;
   const reducedMotion = useReducedMotion();
+  const stageTop = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const top = stageTop.current, stage = top?.parentElement, bar = top?.querySelector<HTMLElement>('.site-bar');
+    if (!top || !stage || !bar || typeof ResizeObserver !== 'function') return;
+    const place = () => stage.style.setProperty('--stage-top', `${top.offsetTop + bar.offsetTop + bar.offsetHeight}px`);
+    const watch = new ResizeObserver(place);
+    watch.observe(top); watch.observe(bar);
+    place();
+    return () => watch.disconnect();
+  }, []);
   const [prefs, setPrefs] = useState(loadPrefs);
   const updatePrefs = useCallback((patch: Partial<Prefs>) => setPrefs((old) => {
     const next = { ...old, ...patch };
@@ -99,7 +109,7 @@ export default function SimulationApp() {
   const setDraft = useCallback((update: (old: SimConfig) => SimConfig) => setDraftState(update), []);
 
   const openTab = useCallback((next: Tab) => { setTab(next); setSide('manual'); setDrawer(true); }, []);
-  const select = useCallback((id: string | null) => { setSelected(id); if (!id) setFollow(false); }, []);
+  const select = useCallback((id: string | null) => { setSelected(id); if (id) setSiteFocus(null); else setFollow(false); }, []);
   const endFollow = useCallback(() => setFollow(false), []);
   const requestView = useCallback((name: ViewName) => { setFollow(false); setSiteFocus(null); setView((v) => ({ name, nonce: v.nonce + 1 })); }, []);
   const onStats = useCallback((value: SceneStats) => { if (showStatsRef.current) setStats(value); }, []);
@@ -226,9 +236,9 @@ export default function SimulationApp() {
   const [thinking, setThinking] = useState(false);
   const say = useCallback((message: Omit<ChatMessage, 'id'>) => setMessages((list) => [...list.slice(-80), { ...message, id: chatId.current++ }]), []);
   const focusOn = useCallback((target: FocusTarget) => {
+    if (target.kind === 'truck') { setSiteFocus(null); setSelected(target.id); setFollow(true); return; }
     setSiteFocus(target);
-    if (target.kind === 'truck') { setSelected(target.id); setFollow(true); return; }
-    setFollow(false);
+    setSelected(null); setFollow(false);
     setView((v) => ({ name: v.name, nonce: v.nonce + 1, focus: target }));
   }, []);
   const chatEdge = mode === 'memory' && sim.memory ? sim.memory.recording.end.time : live.time;
@@ -440,7 +450,7 @@ export default function SimulationApp() {
     { id: 'memory', label: 'Memory', icon: History, badge: sim.stored.length ? String(sim.stored.length) : undefined },
   ];
 
-  return <div className={`app ${drawer ? 'drawer-open' : ''} ${presenting ? 'is-presenting' : ''}`}>
+  return <div className={`app ${drawer ? 'drawer-open' : ''} ${presenting ? 'is-presenting' : ''} ${follow && selected ? 'is-following' : ''}`}>
     {presenting && <button className="present-exit" onClick={() => setPresenting(false)}>Presentation mode · press P or Esc to exit</button>}
     <header className="topbar">
       <a className="brand" href="/" aria-label="Cat Track home">
@@ -462,10 +472,10 @@ export default function SimulationApp() {
     <main className="stage" aria-label="3D jobsite">
       <World config={frame.config} motionRef={sim.motionRef} selected={selected} onSelect={select} follow={follow && !!selected} onFollowEnd={endFollow}
         labels={prefs.labels} economy={prefs.economy} view={view} reducedMotion={reducedMotion} onStats={onStats} onLowFps={onLowFps} />
-      <div className="stage-top">
+      <div className="stage-top" ref={stageTop}>
         <Kpis frame={frame} baseline={sim.baseline} />
         <SiteBar frame={frame} active={siteFocus} onPick={focusOn} onOverview={() => requestView('overview')} />
-        {siteFocus && <SiteCard frame={frame} target={siteFocus} onClose={() => setSiteFocus(null)} />}
+        {siteFocus && !selected && <SiteCard frame={frame} target={siteFocus} onClose={() => setSiteFocus(null)} />}
       </div>
       <StageHud frame={frame} mode={mode} liveTime={live.time} memoryName={sim.memory?.name} selected={selected} follow={follow} view={view.name}
         labels={prefs.labels} economy={prefs.economy} showStats={showStats} stats={stats}

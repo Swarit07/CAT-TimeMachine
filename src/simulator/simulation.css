@@ -887,3 +887,12 @@ button.sim-badge:hover { background: rgba(243, 178, 63, .14); }
   .stage-top { top: 10px; left: 10px; right: 56px; }
   .site-bar { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
 }
+
+/* The truck card sits under the job cards and site buttons (measured), wide enough for its status. */
+.machine-card { top: calc(var(--stage-top, 106px) + 10px); width: 300px; }
+.machine-card-head { flex-wrap: wrap; row-gap: 6px; }
+.machine-card-head .icon-btn { flex: none; }
+/* While following, the card already names the truck; its floating label would sit under the buttons. */
+.app.is-following .scene-label.truck.is-selected { visibility: hidden !important; }
+.site-btn { height: 28px; padding: 0 10px 0 8px; gap: 5px; font-size: 11.5px; }
+.site-btn small { font-size: 11px; }

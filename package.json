@@ -1,9 +1,26 @@
 {
   "name": "cat-track",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.4.1",
   "type": "module",
-  "description": "A simulated, rewindable memory of a physical jobsite.",
+  "description": "A 3D quarry simulator with a memory: talk to the jobsite, replay any second, and ask why production was down. Built for the UIUC Product Hackathon (Cat Track: Memory for Physical AI).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Swarit07/ProductSpaceHackathon.git"
+  },
+  "keywords": [
+    "simulation",
+    "digital-twin",
+    "jobsite",
+    "mining",
+    "quarry",
+    "threejs",
+    "react-three-fiber",
+    "mcp",
+    "hackathon",
+    "memory"
+  ],
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",

@@ -1,6 +1,6 @@
 # Version history
 
-Each version is a git tag on `quarry-job`. To go back to one: `git checkout <tag>`.
+Each version is a git tag. To go back to one: `git checkout <tag>`.
 
 | Version | Tag | Commit | What it is |
 | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ Each version is a git tag on `quarry-job`. To go back to one: `git checkout <tag
 | v2 | `v2-assistant` | see tag | The site assistant (below). |
 | v3 | `v3-site-db-mcp` | see tag | Site database of the past week, history questions in chat, data export, and the MCP server (below). |
 | v4 | `v4-site-buttons` | see tag | One-click site buttons with live figures (below). |
+| v4.1 | `v4.1-public` | see tag | Layout fixes while following a truck, and the repo prepared for open source (below). |
 
 ## v2: site assistant
 
@@ -87,3 +88,19 @@ Day answers come with buttons:
 **What a click does**
 - The camera flies to that site and the live analytics card is pinned for it.
 - A second click, or Whole site, returns to the overview.
+
+## v4.1: layout fixes and open-source release
+
+**Layout**
+- The truck card now sits below the site buttons (measured), so it never covers them.
+- The card is wide enough for its status, and its close button stays inside.
+- A site card and a truck card never show at the same time.
+- The followed truck's floating label is hidden while its card is open.
+- The assistant's truck replies read naturally: "T-01 is being loaded at North pit, 0 km/h, empty."
+
+**Open source**
+- New README with screenshots, quick start, things to try, architecture, and data notes.
+- MIT `LICENSE` and `CONTRIBUTING.md`.
+- Package metadata filled in.
+- The original briefs and build notes moved to `docs/build-log/` with an index.
+- A local file path removed from the notes.

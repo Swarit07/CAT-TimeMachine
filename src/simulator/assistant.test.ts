@@ -53,6 +53,7 @@ test('zoom, status, memory, weather, and unknown requests', () => {
   assert.deepEqual(zoom.steps, [{ kind: 'focus', target: { kind: 'node', id: 'crusher' } }]);
   assert.match(zoom.text, /Primary crusher: processed/);
   assert.deepEqual(interpret('show me T-03', c).steps, [{ kind: 'focus', target: { kind: 'truck', id: 'T-03' } }]);
+  assert.match(interpret('show me T-03', c).text, /^T-03 is .+ at .+, \d+ km\/h, (empty|carrying \d+ t)\. Delivered so far: /);
   assert.match(interpret('show me T-09', c).text, /isn’t in this fleet/);
   assert.match(interpret('How are we doing?', c).text, /processed of/);
   const storm = interpret('Make it a storm', c);
