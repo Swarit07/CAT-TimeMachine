@@ -4,9 +4,9 @@ Each version is a git tag. To go back to one: `git checkout <tag>`.
 
 | Version | Tag | Commit | What it is |
 | --- | --- | --- | --- |
-| v0 | `prototype-v1` | (earlier) | The original prototype, still at `?view=prototype`. |
-| v0.5 | `simulator-v1` | (earlier) | First second-by-second simulator. |
-| v1 | `v1-working` | `77c941a` | The working build before the assistant: 3D site, exact replay, memory and recall of similar shifts, compare, shift handoff, demo path, Littlebird notes import, presentation mode. |
+| v0 | `prototype-v1` | see tag | The original prototype, still at `?view=prototype`. |
+| v0.5 | `simulator-v1` | see tag | First second-by-second simulator. |
+| v1 | `v1-working` | see tag | The working build before the assistant: 3D site, exact replay, memory and recall of similar shifts, compare, shift handoff, demo path, Littlebird notes import, presentation mode. |
 | v2 | `v2-assistant` | see tag | The site assistant (below). |
 | v3 | `v3-site-db-mcp` | see tag | Site database of the past week, history questions in chat, data export, and the MCP server (below). |
 | v4 | `v4-site-buttons` | see tag | One-click site buttons with live figures (below). |

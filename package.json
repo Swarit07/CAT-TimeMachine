@@ -5,10 +5,10 @@
   "type": "module",
   "description": "Cat Track: a 3D quarry simulator with a memory (talk to the jobsite, replay any second, ask why production was down). 1st place, UIUC Product Hackathon 2026, Caterpillar challenge 'Cat Track: Memory for Physical AI'.",
   "license": "MIT",
-  "homepage": "https://github.com/Swarit07/ProductSpaceHackathon#readme",
+  "homepage": "https://github.com/Swarit07/cat-time-machine#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Swarit07/ProductSpaceHackathon.git"
+    "url": "https://github.com/Swarit07/cat-time-machine.git"
   },
   "keywords": [
     "hackathon-project",

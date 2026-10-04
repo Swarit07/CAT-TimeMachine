@@ -121,8 +121,8 @@ All times are CDT on Saturday, October 3, 2026, taken from this repo's commit hi
 
 | Time | Milestone | Tag |
 | --- | --- | --- |
-| 00:18 – 00:49 | Kickoff: the first prototype, a scripted 2D "What changed?" timeline of one site ([process docs](docs/process/)) | `prototype-v1` |
-| 02:02 – 03:11 | Pivot to a configurable 3D simulator with recorded history | `simulator-v1` |
+| 00:18 – 00:47 | Kickoff: the first prototype, a scripted 2D "What changed?" timeline of one site ([process docs](docs/process/)) | `prototype-v1` |
+| 02:02 – 03:06 | Pivot to a configurable 3D simulator with recorded history | `simulator-v1` |
 | 04:46 – 13:33 | The quarry job: a road network, finite work, exact replay, truck models and grades, road-by-road weather, an assumptions catalog, and four QA rounds | |
 | 13:42 – 14:22 | Memory: recall of similar past shifts, a guided demo path, presentation mode, and notes-to-memory | `v1-working` |
 | 16:19 – 16:28 | The site assistant, protest sit-ins, the past-week site database with "why was production down?", the MCP server, and the site buttons | `v2-assistant`, `v3-site-db-mcp`, `v4-site-buttons` |
@@ -148,8 +148,8 @@ There is no live telemetry, no Caterpillar system or data, and no backend. The n
 You need Node 22.18 or later (24 LTS recommended, see `.nvmrc`) and a desktop browser with WebGL 2.
 
 ```bash
-git clone https://github.com/Swarit07/ProductSpaceHackathon.git cat-track
-cd cat-track
+git clone https://github.com/Swarit07/cat-time-machine.git
+cd cat-time-machine
 npm ci
 npm run dev        # http://127.0.0.1:5173
 ```

@@ -11,13 +11,13 @@ The MCP server lets any MCP client query Cat Track's site database and simulatio
 **Claude Code:**
 
 ```bash
-claude mcp add cat-track -- node --experimental-strip-types /path/to/cat-track/mcp/server.ts
+claude mcp add cat-track -- node --experimental-strip-types /path/to/cat-time-machine/mcp/server.ts
 ```
 
 **Claude Desktop:** add this to `claude_desktop_config.json`:
 
 ```json
-{ "mcpServers": { "cat-track": { "command": "node", "args": ["--experimental-strip-types", "/path/to/cat-track/mcp/server.ts"] } } }
+{ "mcpServers": { "cat-track": { "command": "node", "args": ["--experimental-strip-types", "/path/to/cat-time-machine/mcp/server.ts"] } } }
 ```
 
 ## Tools
