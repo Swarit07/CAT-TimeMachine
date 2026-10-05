@@ -23,7 +23,7 @@
 ## About the hackathon
 
 - **The event:** **UIUC Product Hackathon, "Hack to the Future"** (*Dream It. Design It. Deliver It.*), hosted by **Product Space UIUC** at the University of Illinois Urbana-Champaign.
-- **The format:** a 48-hour, in-person **product** hackathon, open to UIUC students in teams and beginner-friendly. It is not a pure coding contest. Teams tackle a real-world product challenge revealed at the launch, build a solution with low/no-code or AI-assisted tools, and present it to a panel of industry professionals.
+- **The format:** a 24-hour, in-person **product** hackathon, open to UIUC students in teams and beginner-friendly. It is not a pure coding contest. Teams tackle a real-world product challenge revealed at the launch, build a solution with low/no-code or AI-assisted tools, and present it to a panel of industry professionals.
 - **Sponsors** (as listed on the [event's Devpost page](https://product-hackathon-uiuc.devpost.com/)): Caterpillar, Krasan Consulting, Noshbox, Hudson River Trading, Littlebird, Colosseum.
 - **Prize tracks:** General Track, Caterpillar Track, and Best Use of Littlebird.
 - **Our challenge:** we took on Caterpillar's challenge, **Cat Track: Memory for Physical AI**, and won **1st place**. This was a company-sponsored hackathon challenge, not a job application, and implies no affiliation with Caterpillar.

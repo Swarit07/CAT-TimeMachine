@@ -1,6 +1,6 @@
 # Contributing to Cat Track
 
-Thanks for taking a look! Cat Track started as a 48-hour hackathon project, and ideas, bug reports, and pull requests are all welcome.
+Thanks for taking a look! Cat Track started as a 24-hour hackathon project, and ideas, bug reports, and pull requests are all welcome.
 
 ## Getting set up
 
